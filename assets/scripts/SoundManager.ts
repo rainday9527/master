@@ -85,7 +85,7 @@ class SoundManagerImpl {
 
     private playTransient(name: 'alarm' | 'fireworks', ctx: AudioContext) {
         if (ctx.currentTime < this.transientUntil) return;
-        const duration = name === 'alarm' ? 0.58 : 3.8;
+        const duration = name === 'alarm' ? 0.58 : 6.5;
         const buffer = ctx.createBuffer(1, Math.ceil(ctx.sampleRate * duration), ctx.sampleRate);
         const samples = buffer.getChannelData(0);
         // 自制PCM：柔和双音警报；烟花上行气流、低频爆开及衰减火星。无外部素材。
@@ -99,17 +99,18 @@ class SoundManagerImpl {
                 samples[i] = Math.sin(2 * Math.PI * (t < 0.29 ? 660 : 880) * t) * env * 0.18;
             } else {
                 let mix = 0;
-                for (let bloom = 0; bloom < 4; bloom++) {
-                    const age = t - bloom * 0.4;
+                for (let bloom = 0; bloom < 5; bloom++) {
+                    const age = t - [0, 0.78, 1.62, 2.9, 3.08][bloom];
                     if (age < 0) continue;
-                    if (age < 0.65) mix += noise * 0.055 * Math.sin(Math.PI * age / 0.65);
+                    if (age < 0.72) mix += noise * 0.04 * Math.sin(Math.PI * age / 0.72);
                     else {
-                        const b = age - 0.65;
-                        const volume = bloom === 1 ? 1 : 0.7;
-                        mix += volume * (noise * 0.24 * Math.exp(-b * 3.4) + Math.sin(2 * Math.PI * (72 + bloom * 9) * b) * 0.13 * Math.exp(-b * 9));
+                        const b = age - 0.72;
+                        const volume = bloom >= 3 ? 0.75 : 0.85;
+                        mix += volume * (noise * 0.2 * Math.exp(-b * 4) + Math.sin(2 * Math.PI * (72 + bloom * 9) * b) * 0.12 * Math.exp(-b * 9));
+                        if (b > 0.86) mix += noise * 0.035 * Math.exp(-(b - 0.86) * 5);
                     }
                 }
-                samples[i] = Math.max(-0.55, Math.min(0.55, mix));
+                samples[i] = Math.tanh(mix) * 0.8;
             }
         }
         const src = ctx.createBufferSource();

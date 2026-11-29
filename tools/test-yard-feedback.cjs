@@ -8,7 +8,7 @@ class Color { constructor(...v) { this.v = v; } fromHEX(s) { this.hex=s; return 
 class Label {}
 Label.HorizontalAlign = { LEFT: 0 }; Label.Overflow = { SHRINK: 1 };
 class Sprite {} Sprite.SizeMode = { CUSTOM: 0 };
-class Graphics { ellipse() {} stroke() {} fill() {} roundRect() {} circle() {} }
+class Graphics { constructor(){this.ops=[];} clear(){this.ops=[];} moveTo(x,y){this.ops.push(['move',x,y]);} lineTo(x,y){this.ops.push(['line',x,y]);} ellipse() {} stroke() {} fill() {} roundRect() {} circle(x,y,r){this.ops.push(['circle',x,y,r,this.fillColor]);} }
 class UITransform {}
 class UIOpacity {}
 class Vec3 { constructor(x,y,z) { Object.assign(this,{x,y,z}); } }
@@ -89,10 +89,24 @@ for(const page of ['home','recruit','adventure','album','profile','shop','pet','
 {const g=setup();g.triggerNightThiefEvent(0);g.scareNightThiefWithGems(0);g.scareNightThiefWithGems(0);assert.equal(g.data.gems,0);assert.equal(g.fireworks,1);}
 {const g=setup();g.nightThiefTarget=0;g.commitShop=()=>false;g.scareNightThiefWithGems(0);assert.equal(g.fireworks,undefined);assert.equal(g.data.gems,200);}
 {const g=setup();g.brooms=[{mode:'net',node:node()}];g.playToolFx('net',{});assert.equal(g.brooms.length,1);}
-{const g=setup();delete g.playNightFireworks;g.playNightFireworks();assert.equal(g.nightEffect.sparks.length,96);assert.equal(new Set(g.nightEffect.sparks.map(s=>s.bloom)).size,4);assert.equal(g.nightEffect.sparks[24].op.opacity,0);g.updateNightFireworks(.1);const launch=g.nightEffect.sparks[0].node.position.y;g.updateNightFireworks(.6);assert.notEqual(g.nightEffect.sparks[0].node.position.y,launch);g.appHidden=true;g.updateNightFireworks(.1);assert.equal(g.nightEffect,null);}
+{const g=setup();delete g.playNightFireworks;g.playNightFireworks();const fx=g.nightEffect;
+ assert.equal(fx.sparks.length,450);assert.equal(fx.node.children.length,5);assert.equal(new Set(fx.blooms.map(b=>b.kind)).size,3);
+ assert.equal(new Set(fx.sparks.map(s=>s.layer)).size,5);assert.ok(fx.blooms[4].start-fx.blooms[3].start<.2);
+ for(const time of [.2,.73,1,1.65,2.8,3.9,5.9]){fx.age=time;g.updateNightFireworks(0);assert.equal(fx.node.children.length,5);
+  assert.ok(fx.blooms.reduce((n,b)=>n+b.g.ops.length,0)<1200,'绘制预算');
+  for(const b of fx.blooms)for(const op of b.g.ops)if(op[0]==='circle'){assert.ok(Math.abs(op[1])<=278&&op[2]<=530&&op[2]>=-205,'避让入口及顶底栏');}}
+ fx.age=.2;g.updateNightFireworks(0);assert.ok(fx.blooms[0].g.ops.filter(o=>o[0]==='circle').length>=10,'升空亮核与尾迹');
+ fx.age=1;g.updateNightFireworks(0);assert.ok(fx.blooms[0].g.ops.some(o=>o[0]==='line'),'主花轨迹');
+ fx.age=2;g.updateNightFireworks(0);assert.ok(fx.blooms[0].g.ops.some(o=>o[0]==='circle'&&o[3]===2.4),'二次绽放');
+ assert.ok(!fx.node.events&&fx.node.children.every(n=>!n.events),'无吞触摸层');
+ const ordinary=node('普通按钮');g.ui.children.push(ordinary);ordinary.run=()=>g.clicked=true;ordinary.run();assert.equal(g.clicked,true);
+ g.appHidden=true;g.updateNightFireworks(.1);assert.equal(g.nightEffect,null);g.appHidden=false;g.updateNightFireworks(.1);assert.equal(g.nightEffect,null);
+ g.playNightFireworks();g.page='shop';g.updateNightFireworks(.1);assert.equal(g.nightEffect,null);
+ g.page='home';g.playNightFireworks();g.nightEffect.node.dead=true;g.updateNightFireworks(.1);assert.equal(g.nightEffect,null);
+ g.playNightFireworks();g.nightEffect.age=6.5;g.updateNightFireworks(0);assert.equal(g.nightEffect,null); }
 // 自制音频真实方法，验证静音、冷却、隐藏停止和恢复不补播。
 {const s=load('SoundManager').SoundManager;delete s.playSfx;let started=0,stopped=0;
  s.ctx={state:'running',currentTime:10,sampleRate:1000,destination:{},createBuffer:(c,n)=>({getChannelData:()=>new Float32Array(n)}),createBufferSource:()=>({connect(){},disconnect(){},start(){started++;},stop(){stopped++;}}),suspend(){this.state='suspended';return Promise.resolve();},resume(){this.state='running';return Promise.resolve();}};
  s.getCtx=()=>s.ctx;s.lastSfxAt={};s.playSfx('alarm');s.playSfx('alarm');assert.equal(started,1);s.setSfxEnabled(false);assert.equal(stopped,1);s.playSfx('fireworks');assert.equal(started,1);s.setSfxEnabled(true);s.playSfx('fireworks');assert.equal(started,2);s.onAppHide();assert.equal(stopped,2);s.onAppShow();assert.equal(started,2);
 }
-console.log('通过：烟花结算/失败/重入/四朵96火星生命周期，捕网连续5阶段/网口落点/重入，14页面夜色与昼夜边界，警报静音/隐藏停止/恢复不补播。非目视或真机验收。');
+console.log('通过：烟花结算/失败/重入/五朵三类型五层450数据粒子与六节点预算生命周期，捕网连续5阶段/网口落点/重入，14页面夜色与昼夜边界，警报静音/隐藏停止/恢复不补播。非目视或真机验收。');

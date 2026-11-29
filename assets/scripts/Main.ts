@@ -12287,7 +12287,11 @@ export class Main extends Component {
         }
     }
 
-    private nightEffect: { node: Node; age: number; sparks: Array<{ node: Node; op: UIOpacity; vx: number; vy: number; bloom: number; index: number }> } | null = null;
+    private nightEffect: {
+        node: Node; age: number;
+        blooms: Array<{ g: Graphics; start: number; x: number; y: number; kind: 'chrysanthemum' | 'ring' | 'willow'; color: Color; phase: number }>;
+        sparks: Array<{ bloom: number; layer: 'main' | 'gold' | 'secondary' | 'trail' | 'burst'; angle: number; speed: number; life: number; delay: number; color: Color; size: number }>;
+    } | null = null;
     private nightThiefTarget: number | null = null;
     private appHidden = false;
     private readonly nightFireworksCost = { currency: 'gems' as Currency, amount: 200 };
@@ -12301,21 +12305,63 @@ export class Main extends Component {
     private playNightFireworks() {
         this.clearNightEffects();
         if (this.appHidden || !isValid(this.ui, true)) return;
-        // owner 是庭院页面，不是已关闭的警报弹窗；切页/隐藏/销毁立即清理。
-        const root = this.uiNode(this.ui, '庭院烟花', 0, 40, 600, 700);
-        const sparks: NonNullable<Main['nightEffect']>['sparks'] = [];
-        // 四朵错峰礼花，共96颗；只播放一条混音，扣费仍是一次驱赶。
-        for (let bloom = 0; bloom < 4; bloom++) for (let i = 0; i < 24; i++) {
-            const n = this.uiNode(root, '烟花火星-' + bloom + '-' + i, 0, -220, 12, 24);
-            const g = n.addComponent(Graphics);
-            g.fillColor = this.color(['#FFE38A', '#FF9DBE', '#AEE9FF', '#D4B4FF'][bloom]);
-            g.roundRect(-3, -9, 6, 18, 3); g.fill();
-            const a = (i % 12) / 12 * Math.PI * 2 + bloom * 0.21;
-            const speed = (i < 12 ? 100 : 190) * (bloom === 1 ? 1.2 : 0.85);
-            const op = n.addComponent(UIOpacity); op.opacity = 0;
-            sparks.push({ node: n, op, vx: Math.cos(a) * speed, vy: Math.sin(a) * speed, bloom, index: i });
+        // 只绘制庭院中部；六个节点复用，所有阶段由活动时钟驱动，无异步排程。
+        const root = this.uiNode(this.ui, '庭院烟花', 0, 40, 580, 740);
+        const fx: NonNullable<Main['nightEffect']> = { node: root, age: 0, blooms: [], sparks: [] };
+        const kinds = ['chrysanthemum', 'ring', 'willow', 'ring', 'chrysanthemum'] as const;
+        const gold = new Color(255, 206, 110, 255);
+        const palettes = [
+            { main: '#FF91BA', light: '#FFB8D9', dark: '#FF5A8F' }, // 粉
+            { main: '#8CE8FF', light: '#B9F0FF', dark: '#4AC9FF' }, // 蓝
+            { main: '#FFD47D', light: '#FFE5B5', dark: '#FFC23D' }, // 金
+            { main: '#BCA2FF', light: '#D9C4FF', dark: '#8B6FFF' }, // 紫
+            { main: '#FFB18C', light: '#FFCFAA', dark: '#FF8855' }  // 橙
+        ];
+        for (let bloom = 0; bloom < 5; bloom++) {
+            const n = this.uiNode(root, '烟花画层-' + bloom, 0, 0, 580, 740);
+            const palette = palettes[bloom];
+            const color = this.color(palette.main);
+            const colorLight = this.color(palette.light);
+            const colorDark = this.color(palette.dark);
+            fx.blooms.push({ g: n.addComponent(Graphics), start: [0, 0.78, 1.62, 2.9, 3.08][bloom],
+                x: [-125, 115, -50, -125, 125][bloom], y: [185, 295, 235, 330, 190][bloom],
+                kind: kinds[bloom], color, phase: Math.random() * 0.3 });
+            // 主层 (28)、金层 (16)、次层 (12) + 上升尾迹 (20) + 爆炸闪烁 (14)
+            for (const layer of ['main', 'gold', 'secondary', 'trail', 'burst'] as const) {
+                let count = 0, baseSpeed = 0, baseLife = 0, baseDelay = 0, particleColor = color;
+                if (layer === 'main') {
+                    count = 28; baseSpeed = 170; baseLife = kinds[bloom] === 'willow' ? 2.15 : 1.55; baseDelay = 0;
+                } else if (layer === 'gold') {
+                    count = 16; baseSpeed = 90; baseLife = 2.35; baseDelay = 0.12; particleColor = gold;
+                } else if (layer === 'secondary') {
+                    count = 12; baseSpeed = 48; baseLife = 0.85; baseDelay = 0.86;
+                } else if (layer === 'trail') {
+                    // 上升尾迹：慢速上升，衰退快
+                    count = 20; baseSpeed = 25; baseLife = 0.65; baseDelay = -0.15; particleColor = colorLight;
+                } else if (layer === 'burst') {
+                    // 爆炸闪烁：快速消散，早期很亮
+                    count = 14; baseSpeed = 220; baseLife = 0.95; baseDelay = 0.72; particleColor = colorDark;
+                }
+                for (let i = 0; i < count; i++) {
+                    const baseAngle = layer === 'trail' ? Math.PI / 2 + (Math.random() - 0.5) * 0.4 : i / count * Math.PI * 2 + bloom * 0.37;
+                    let speed = baseSpeed + (Math.random() - 0.5) * (layer === 'burst' ? 60 : 20);
+                    if (layer === 'main') speed += (i % 3) * 13;
+                    else if (layer === 'gold') speed += (i % 4) * 18;
+                    else if (layer === 'secondary') speed += (i % 3) * 8;
+
+                    fx.sparks.push({
+                        bloom, layer,
+                        angle: baseAngle,
+                        speed: Math.max(5, speed),
+                        life: baseLife + (Math.random() - 0.5) * 0.2,
+                        delay: baseDelay,
+                        color: particleColor,
+                        size: layer === 'burst' ? 2 : layer === 'trail' ? 1.6 : 0
+                    });
+                }
+            }
         }
-        this.nightEffect = { node: root, age: 0, sparks };
+        this.nightEffect = fx;
         SoundManager.playSfx('fireworks');
     }
 
@@ -12324,23 +12370,111 @@ export class Main extends Component {
         if (!fx) return;
         if (this.appHidden || this.page !== 'home' || !isValid(fx.node, true)) { this.clearNightEffects(); return; }
         fx.age += dt;
-        if (fx.age >= 3.8) { this.clearNightEffects(); return; }
-        fx.sparks.forEach(s => {
-            const age = fx.age - s.bloom * 0.4;
-            const x = [-170, -35, 150, 65][s.bloom];
-            const y = [95, 200, 130, 255][s.bloom];
-            if (age < 0) { s.op.opacity = 0; return; }
-            if (age < 0.65) {
-                const p = Math.max(0, age - s.index * 0.006) / 0.65;
-                s.node.setPosition(x - 22 * (1 - p) * (1 - p), -220 + (y + 220) * p, 0);
-                s.op.opacity = Math.round(210 * (1 - s.index / 28));
-            } else {
-                const t = age - 0.65;
-                s.node.setPosition(x + s.vx * t, y + s.vy * t - 95 * t * t, 0);
-                s.node.setRotationFromEuler(0, 0, Math.atan2(s.vy - 190 * t, s.vx) * 180 / Math.PI - 90);
-                s.op.opacity = Math.round(255 * Math.pow(Math.max(0, 1 - t / 1.95), 1.4));
+        if (fx.age >= 6.5) { this.clearNightEffects(); return; }
+        for (const b of fx.blooms) {
+            const g = b.g, age = fx.age - b.start;
+            g.clear();
+            if (age < 0) continue;
+            const dot = (x: number, y: number, r: number, color: Color, alpha: number) => {
+                if (Math.abs(x) + r > 278 || y + r > 530 || y - r < -205) return;
+                g.fillColor = new Color(color.r, color.g, color.b, Math.round(alpha));
+                g.circle(x, y, r); g.fill();
+            };
+            const white = new Color(255, 249, 219, 255);
+            if (age < 0.72) {
+                // 上升轨迹，发射头保持单独亮核。
+                for (let j = 9; j >= 0; j--) {
+                    const p = Math.max(0, (age - j * 0.022) / 0.72);
+                    const x = b.x + 38 * Math.sin(p * Math.PI + b.phase) * (1 - p);
+                    const y = -185 + (b.y + 185) * (1 - Math.pow(1 - p, 1.45));
+                    dot(x, y, j === 0 ? 6 : 3.3 * (1 - j / 11), j === 0 ? white : b.color, 255 * (1 - j / 11));
+                    if (j === 0) dot(x, y, 12, b.color, 45);
+                }
+                continue;
             }
-        });
+            const t = age - 0.72;
+            if (t < 0.18) {
+                dot(b.x, b.y, 12 + t * 150, b.color, 100 * (1 - t / 0.18));
+                dot(b.x, b.y, 9 * (1 - t / 0.18) + 2, white, 255 * (1 - t / 0.18));
+            }
+        }
+        // 渲染所有粒子层（主层、金层、次层、尾迹层、爆炸层）
+        for (const s of fx.sparks) {
+            const b = fx.blooms[s.bloom];
+            let t = fx.age - b.start - s.delay;
+            if (s.layer === 'trail' || s.layer === 'burst') {
+                // 新层：trail 和 burst 在爆炸前/后不同时间启动
+                t = s.layer === 'trail' ? fx.age - b.start + 0.15 : fx.age - b.start - 0.72;
+            } else {
+                t = fx.age - b.start - 0.72 - s.delay;
+            }
+            if (t < 0 || t >= s.life) continue;
+            const g = b.g;
+            const secondary = s.layer === 'secondary', gold = s.layer === 'gold';
+            const trail = s.layer === 'trail', burst = s.layer === 'burst';
+
+            // ===== Trail 层（上升尾迹）：浅色、向上运动、快速衰退 =====
+            if (trail) {
+                const ascent = 85 * t;  // 向上速度曲线
+                const drift = 15 * Math.sin(s.angle + t * 3) * Math.exp(-t * 2);  // 轻微横向漂移
+                const x = b.x + drift;
+                const y = b.y + ascent - 185;
+                const fade = Math.exp(-t * 1.8);  // 快速衰退
+                const size = 2.2 * (1 - t / s.life) + 0.4;
+                if (Math.abs(x) > 274 || y > 526 || y < -200) continue;
+                g.fillColor = new Color(s.color.r, s.color.g, s.color.b, Math.round(200 * fade));
+                g.circle(x, y, size); g.fill();
+                // 外层光晕
+                g.fillColor = new Color(s.color.r, s.color.g, s.color.b, Math.round(80 * fade * 0.5));
+                g.circle(x, y, size * 1.8); g.fill();
+                continue;
+            }
+
+            // ===== Burst 层（爆炸闪烁）：深色、快速扩散、强光闪烁 =====
+            if (burst) {
+                const spread = s.speed * t * Math.exp(-t * 0.9);  // 快速扩散再衰退
+                const x = b.x + Math.cos(s.angle) * spread;
+                const y = b.y + Math.sin(s.angle) * spread - 27 * t * t;
+                const fade = Math.pow(1 - t / s.life, 0.5) * Math.exp(-t * 1.2);  // 快速衰退，早期很亮
+                const flare = 0.7 + 0.3 * Math.sin(t * 25 + s.angle);  // 强烈闪烁
+                const size = 2.8 * (1 - t / s.life) + 0.5;
+                if (Math.abs(x) > 274 || y > 526 || y < -200) continue;
+                g.fillColor = new Color(s.color.r, s.color.g, s.color.b, Math.round(255 * fade * flare));
+                g.circle(x, y, size); g.fill();
+                // 爆炸中心的亮白光
+                if (t < 0.3) {
+                    g.fillColor = new Color(255, 249, 219, Math.round(200 * (1 - t / 0.3) * fade));
+                    g.circle(x, y, size * 0.6); g.fill();
+                }
+                continue;
+            }
+
+            // ===== 原始三层（主层、金层、次层） =====
+            const cx = b.x + (secondary ? Math.cos(s.angle * 3) * 82 : 0);
+            const cy = b.y + (secondary ? Math.sin(s.angle * 3) * 58 - 24 : 0);
+            const point = (u: number) => {
+                const d = s.speed * (1 - Math.exp(-u * 1.65)) / 1.65;
+                const ring = b.kind === 'ring' && !secondary && !gold;
+                const willow = b.kind === 'willow' && !secondary;
+                const dx = Math.cos(s.angle) * d;
+                const dy = Math.sin(s.angle) * d * (ring ? 0.43 : 1) - (willow ? 66 : 27) * u * u;
+                return { x: cx + dx + (ring ? dy * 0.5 : 0), y: cy + dy };
+            };
+            const fade = Math.pow(1 - t / s.life, gold ? 0.8 : 0.65);
+            const flicker = gold ? 0.6 + 0.4 * Math.pow(Math.sin(t * 16 + s.angle * 5), 2) : 1;
+            const p = point(t);
+            if (Math.abs(p.x) > 274 || p.y > 526 || p.y < -200) continue;
+            const q = point(Math.max(0, t - (b.kind === 'willow' ? 0.24 : 0.1)));
+            g.strokeColor = new Color(s.color.r, s.color.g, s.color.b, Math.round(150 * fade * flicker));
+            g.lineWidth = gold ? 1.4 : 2.6;
+            g.moveTo(q.x, q.y); g.lineTo(p.x, p.y); g.stroke();
+            g.fillColor = new Color(s.color.r, s.color.g, s.color.b, Math.round(255 * fade * flicker));
+            g.circle(p.x, p.y, gold ? 1.8 : secondary ? 2.4 : 3.4); g.fill();
+            if (!gold && t < 0.3) {
+                g.fillColor = new Color(255, 249, 219, Math.round(230 * (1 - t / 0.3)));
+                g.circle(p.x, p.y, 1.6); g.fill();
+            }
+        }
     }
 
     public triggerNightThiefEvent(preferredPetId?: number) {
