@@ -185,6 +185,7 @@ interface BroomSweep {
     broom: Node;
     op: UIOpacity;
     sparkles: { node: Node; vx: number; vy: number; op: UIOpacity }[];
+    ring?: { node: Node; op: UIOpacity };
     age: number;
     duration: number;
     mode?: 'broom' | 'shovel' | 'net';
@@ -374,6 +375,10 @@ export class Main extends Component {
 
     private readonly onAppHide = () => {
         if (!isValid(this, true)) return;
+        this.appHidden = true;
+        this.clearNightEffects();
+        this.brooms.forEach(b => { if (isValid(b.node, true)) b.node.destroy(); });
+        this.brooms = [];
         if (this.data) this.persist();
         SoundManager.onAppHide();
     };
@@ -385,6 +390,7 @@ export class Main extends Component {
         this.lastResumeAt = now;
         try { if (game?.isPaused?.()) game.resume(); } catch {}
         try { if (director?.isPaused?.()) director.resume(); } catch {}
+        this.appHidden = false;
         SoundManager.onAppShow();
         this.resetBrowserViewportScroll();
         // 切回前台时强制刷新视口尺寸、相机与当前页面，防止手机 GPU 合成器清空帧缓冲或 FBO 导致黑屏
@@ -404,6 +410,7 @@ export class Main extends Component {
             this.syncActorVisibility();
             this.syncYardFurniture();
             this.renderHeader();
+            this.applyDayNightVisuals();
             // 宠物主页 3D RenderTexture 在部分安卓/iOS 后台切回后会被系统清空，重建一次确保不黑屏
             if (this.page === 'profile') {
                 this.open('profile');
@@ -948,7 +955,7 @@ export class Main extends Component {
             this.applyYardLod();
         }
         this.refreshYardZoomHud();
-        this.refreshDayNightBadge();
+        this.applyDayNightVisuals();
     }
 
     private applyYardLod() {
@@ -2846,6 +2853,8 @@ export class Main extends Component {
     }
 
     private closeDialog() {
+        this.nightThiefTarget = null;
+        SoundManager.stopTransientSfx();
         if (!this.dialog) return;
         const wasEditing = this.activeEditCount > 0;
         this.activeEditCount = 0;
@@ -2907,8 +2916,13 @@ export class Main extends Component {
         const content = this.uiNode(panel, '弹窗安全内容', 0, (452 - 572.5) * ratio + 35, 896 * ratio, 395 * ratio);
         const heading = this.headerText(panel, title, 0, (452 - 226) * ratio, 460 * ratio, 62 * ratio, 40);
         heading.node.name = '弹窗独立标题';
-        const bodyLabel = this.text(content, body, 0, reward ? 47 : 22 * ratio, 840 * ratio, reward ? 30 : 110 * ratio, 28, C.muted);
+        const bodyLabel = this.text(content, body, 0, reward ? 47 : 48, 840 * ratio, reward ? 30 : 210, reward ? 28 : 30, '#4E2F1A');
         bodyLabel.node.name = '弹窗正文';
+        if (!reward) {
+            bodyLabel.isBold = true;
+            bodyLabel.lineHeight = 34;
+            bodyLabel.enableOutline = true; bodyLabel.outlineColor = this.color('#FFF8E2'); bodyLabel.outlineWidth = 2;
+        }
         if (reward) {
             bodyLabel.lineHeight = 30;
             const row = this.uiNode(content, '弹窗奖励行', 0, 9, 124, 36);
@@ -3546,6 +3560,9 @@ export class Main extends Component {
         } else {
             this.dailyScrollOffset = 0;
         }
+        this.clearNightEffects();
+        this.brooms.forEach(b => { if (isValid(b.node, true)) b.node.destroy(); });
+        this.brooms = [];
         this.dailyScroll = null;
         this.dailyRows.clear();
         this.resetYardGestureState();
@@ -9876,12 +9893,14 @@ export class Main extends Component {
         const intro = visitor.source === 'adventure'
             ? `「${visitor.bringerName || '伙伴'}」冒险回来时，把这只${kindLabel}「${breed.name}」领回了院门口！`
             : `一只毛发凌乱的${kindLabel}「${breed.name}」悄悄来到庭院门外，可怜巴巴地望着你……`;
-        const introLbl = this.text(content, intro, 88, 82, 480, 92, 24, '#4E2F1A');
+        const introLbl = this.text(content, intro, 88, 88, 480, 88, 28, '#4E2F1A');
         introLbl.horizontalAlign = Label.HorizontalAlign.LEFT;
         introLbl.isBold = true;
+        introLbl.lineHeight = 30;
+        introLbl.enableOutline = true; introLbl.outlineColor = this.color('#FFF8E2'); introLbl.outlineWidth = 2;
 
         const checked = visitor.checkedOutcome;
-        const checkSummary = checked === 'healthy_hungry'
+        const checkSummary = (checked?: StrayAdoptOutcome) => checked === 'healthy_hungry'
             ? '✅ 体检结果：健康无病，只是饿了脏了（领养送 +30 金币）！'
             : checked === 'sick_contagion'
                 ? '⚠ 体检警告：携带病菌！领养将触发全院健康加速下降！'
@@ -9889,14 +9908,16 @@ export class Main extends Component {
                     ? '⚠ 体检警告：满身跳蚤脏污！领养将导致全院清洁狂掉！'
                     : checked === 'multi_drain'
                         ? '🚨 体检高危：重度衰弱传染！领养将引发全状态狂掉！'
-                        : '领养后立刻揭晓：可能健康只是饿了脏了，也可能携带病菌/跳蚤导致全院状态狂掉！';
+                        : '领养后揭晓健康状况\n病菌或跳蚤可能影响全院！';
         const hintLbl = this.text(
             content,
-            checkSummary,
-            88, checked ? -4 : 12, 480, 66, 19, checked === 'healthy_hungry' ? '#23823A' : '#A8442A',
+            checkSummary(checked),
+            88, checked ? -4 : 12, 480, checked ? 88 : 60, 26, checked === 'healthy_hungry' ? '#195C29' : '#80311D',
         );
+        hintLbl.node.name = '访客风险说明';
         hintLbl.horizontalAlign = Label.HorizontalAlign.LEFT;
-        if (checked) hintLbl.isBold = true;
+        hintLbl.isBold = true; hintLbl.lineHeight = 28;
+        hintLbl.enableOutline = true; hintLbl.outlineColor = this.color('#FFF8E2'); hintLbl.outlineWidth = 2;
 
         // P0 高转化广告位：领养前「看广告免费体检」（提前透视好坏结果）
         if (!checked) {
@@ -9912,7 +9933,12 @@ export class Main extends Component {
                 const rolled = this.rollStrayOutcome();
                 this.requestRewardedAd(() => {
                     visitor.checkedOutcome = rolled;
-                    this.showStrayVisitorDialog(visitor);
+                    if (!isValid(hintLbl.node, true) || this.dialog !== overlay) return;
+                    hintLbl.string = checkSummary(rolled);
+                    hintLbl.color = this.color(rolled === 'healthy_hungry' ? '#195C29' : '#80311D');
+                    hintLbl.node.setPosition(88, -4, 0);
+                    hintLbl.node.getComponent(UITransform)!.setContentSize(480, 88);
+                    checkBtn.active = false;
                 }, '广告未完整观看，未完成体检');
             }, this);
         }
@@ -11079,6 +11105,7 @@ export class Main extends Component {
     }
 
     private playToolFx(mode: 'shovel' | 'net', worldPos: Vec3) {
+        if (mode === 'net' && this.brooms.some(b => b.mode === 'net' && isValid(b.node, true))) return;
         if (!isValid(this.ui, true) || !this.worldCamera || !this.uiCamera) return;
         if (!this.bubbleLayer || !isValid(this.bubbleLayer, true)) {
             this.bubbleLayer = this.uiNode(this.ui, '伙伴相遇气泡层', 0, 0, this.width, this.height);
@@ -11091,17 +11118,44 @@ export class Main extends Component {
         const op = root.addComponent(UIOpacity);
         op.opacity = 255;
 
-        const tool = this.uiNode(root, mode === 'shovel' ? '铲子图' : '捕蝶网图', 24, 38, 126, 126);
+        const tool = this.uiNode(root, mode === 'shovel' ? '铲子图' : '捕蝶网图', mode === 'net' ? -26 : 28, mode === 'net' ? 108 : 48, mode === 'net' ? 142 : 126, mode === 'net' ? 142 : 126);
+        if (mode === 'net') {
+            // 原图握点(17%,88%)、网口中心(60%,26%)；以握点为旋转枢轴。
+            tool.getComponent(UITransform)!.setAnchorPoint(0.17, 0.12);
+            tool.setScale(1, -1, 1);
+            tool.setRotationFromEuler(0, 0, 80);
+        } else {
+            tool.setRotationFromEuler(0, 0, 18);
+        }
         const sp = tool.addComponent(Sprite); sp.sizeMode = Sprite.SizeMode.CUSTOM;
         const artKey = mode === 'shovel' ? 'art/yard/shovel/spriteFrame' : 'art/yard/butterfly-net/spriteFrame';
         resources.load(artKey, SpriteFrame, (err, frame) => {
             if (!err && frame && isValid(sp, true)) sp.spriteFrame = frame;
         });
 
-        // 8 颗飞溅粒子：铲子溅出泥土块+金星，捕蝶网溅出金色星芒+柔光圈
+        // 捕蝶网落地倒扣时的金色捕获光环
+        let ring: BroomSweep['ring'];
+        if (mode === 'net') {
+            const rn = this.uiNode(root, '捕蝶捕获光环', 0, -4, 128, 72);
+            rn.setSiblingIndex(0);
+            const rg = rn.addComponent(Graphics);
+            rg.strokeColor = this.color('#FFE46B');
+            rg.lineWidth = 6;
+            rg.ellipse(0, 0, 50, 24);
+            rg.stroke();
+            rg.fillColor = this.color('#FFF6B8', 72);
+            rg.ellipse(0, 0, 44, 20);
+            rg.fill();
+            const rop = rn.addComponent(UIOpacity);
+            rop.opacity = 0;
+            rn.setScale(0.45, 0.45, 1);
+            ring = { node: rn, op: rop };
+        }
+
+        // 8 颗飞溅粒子：铲子溅出泥土块+金星，捕蝶网倒扣落地瞬间从网沿四周迸发金星
         const sparkles: BroomSweep['sparkles'] = [];
         for (let i = 0; i < 8; i++) {
-            const sn = this.uiNode(root, '工具粒子-' + i, (i - 3.5) * 9, 0, 26, 26);
+            const sn = this.uiNode(root, '工具粒子-' + i, mode === 'net' ? Math.cos((i / 8) * Math.PI * 2) * 26 : (i - 3.5) * 9, mode === 'net' ? Math.sin((i / 8) * Math.PI * 2) * 12 : 0, 26, 26);
             const g = sn.addComponent(Graphics);
             const isStar = mode === 'net' ? (i % 3 !== 0) : (i % 2 === 0);
             if (isStar) {
@@ -11113,11 +11167,18 @@ export class Main extends Component {
                 g.circle(0, 0, mode === 'shovel' ? 7 : 6); g.fill();
             }
             const sop = sn.addComponent(UIOpacity);
-            const ang = (Math.PI * 0.12) + (i / 7) * (Math.PI * 0.76);
-            const spd = 85 + (i % 3) * 32;
-            sparkles.push({ node: sn, vx: Math.cos(ang) * spd * (i % 2 ? 1 : -1), vy: Math.sin(ang) * spd + 35, op: sop });
+            if (mode === 'net') {
+                sop.opacity = 0;
+                const ang = (i / 8) * Math.PI * 2 + 0.2;
+                const spd = 95 + (i % 2) * 30;
+                sparkles.push({ node: sn, vx: Math.cos(ang) * spd, vy: Math.sin(ang) * spd * 0.55 + 48, op: sop });
+            } else {
+                const ang = (Math.PI * 0.12) + (i / 7) * (Math.PI * 0.76);
+                const spd = 85 + (i % 3) * 32;
+                sparkles.push({ node: sn, vx: Math.cos(ang) * spd * (i % 2 ? 1 : -1), vy: Math.sin(ang) * spd + 35, op: sop });
+            }
         }
-        this.brooms.push({ node: root, broom: tool, op, sparkles, age: 0, duration: 0.78, mode });
+        this.brooms.push({ node: root, broom: tool, op, sparkles, ring, age: 0, duration: mode === 'net' ? 1.30 : 0.78, mode });
     }
 
     private updateBrooms(dt: number) {
@@ -11136,24 +11197,64 @@ export class Main extends Component {
                 b.broom.setPosition(28 - dig * 26, 48 - dig * 36 + (t > 0.45 ? (t - 0.45) * 58 : 0), 0);
                 b.broom.setRotationFromEuler(0, 0, 18 - dig * 52 + (t > 0.45 ? (t - 0.45) * 65 : 0));
             } else if (b.mode === 'net') {
-                // 捕蝶网从右上划弧挥网兜住
-                const arc = Math.sin(t * Math.PI);
-                b.broom.setPosition(44 - t * 68, 42 - arc * 32, 0);
-                b.broom.setRotationFromEuler(0, 0, 32 - t * 88);
+                // 网口先举高、瞄准停顿、下扣、短促缓冲、回收；每段端点连续。
+                const smooth = (v: number) => v * v * (3 - 2 * v);
+                let mouthX = 0, mouthY = 0, angle = 48;
+                if (t < 0.22) {
+                    const p = smooth(t / 0.22);
+                    mouthX = -82 * (1 - p); mouthY = 72 + 50 * p + 16 * Math.sin(p * Math.PI); angle = 64 + 18 * p;
+                } else if (t < 0.34) {
+                    mouthY = 122; angle = 82;
+                } else if (t < 0.58) {
+                    const p = smooth((t - 0.34) / 0.24);
+                    mouthX = 32 * Math.sin(p * Math.PI); mouthY = 122 * (1 - p); angle = 82 - 34 * p;
+                } else if (t < 0.70) {
+                    const p = (t - 0.58) / 0.12;
+                    mouthY = -4 * Math.sin(p * Math.PI); angle = 48;
+                } else {
+                    const p = smooth((t - 0.70) / 0.30);
+                    mouthX = 30 * p; mouthY = 100 * p; angle = 48 + 20 * p;
+                }
+                // 网口相对握点(61,88)，翻转后(61,-88)，补偿旋转把网口而非图片中心扣到目标。
+                const rad = angle * Math.PI / 180;
+                b.broom.setPosition(mouthX - (61 * Math.cos(rad) + 88 * Math.sin(rad)), mouthY - (61 * Math.sin(rad) - 88 * Math.cos(rad)), 0);
+                b.broom.setRotationFromEuler(0, 0, angle);
+                b.broom.setScale(1, -1, 1);
+                if (b.ring && isValid(b.ring.node, true)) {
+                    if (t < 0.58) {
+                        b.ring.op.opacity = 0;
+                    } else {
+                        const rt = (t - 0.58) / 0.42;
+                        const rsc = 0.48 + rt * 1.08;
+                        b.ring.node.setScale(rsc, rsc, 1);
+                        b.ring.op.opacity = Math.round((1 - rt) * 235);
+                    }
+                }
             } else {
                 // 扫把来回两下轻快清扫摆动
                 const sweep = Math.sin(t * Math.PI * 4);
                 b.broom.setPosition(18 + sweep * 34, 34 + Math.abs(sweep) * 10, 0);
                 b.broom.setRotationFromEuler(0, 0, -14 + sweep * 26);
             }
-            b.op.opacity = Math.round((t < 0.14 ? t / 0.14 : t > 0.72 ? (1 - t) / 0.28 : 1) * 255);
+            b.op.opacity = Math.round((t < 0.12 ? t / 0.12 : t > 0.74 ? (1 - t) / 0.26 : 1) * 255);
             b.sparkles.forEach(s => {
-                const pos = s.node.position;
-                s.node.setPosition(pos.x + s.vx * dt, pos.y + s.vy * dt, 0);
-                s.vy -= 155 * dt;
-                const sc = 0.75 + Math.sin(t * Math.PI) * 0.45;
-                s.node.setScale(sc, sc, 1);
-                s.op.opacity = Math.round((1 - t) * 245);
+                if (b.mode === 'net') {
+                    if (t < 0.58) { s.op.opacity = 0; return; }
+                    const st = (t - 0.58) / 0.42;
+                    const pos = s.node.position;
+                    s.node.setPosition(pos.x + s.vx * dt, pos.y + s.vy * dt, 0);
+                    s.vy -= 140 * dt;
+                    const sc = 0.75 + Math.sin(st * Math.PI) * 0.5;
+                    s.node.setScale(sc, sc, 1);
+                    s.op.opacity = Math.round((1 - st) * 245);
+                } else {
+                    const pos = s.node.position;
+                    s.node.setPosition(pos.x + s.vx * dt, pos.y + s.vy * dt, 0);
+                    s.vy -= 155 * dt;
+                    const sc = 0.75 + Math.sin(t * Math.PI) * 0.45;
+                    s.node.setScale(sc, sc, 1);
+                    s.op.opacity = Math.round((1 - t) * 245);
+                }
             });
             return true;
         });
@@ -12095,8 +12196,20 @@ export class Main extends Component {
     }
 
     private applyDayNightVisuals() {
-        const yardActive = this.isYardCameraPage();
-        const b = yardActive ? this.nightBlend : 0;
+        const b = this.nightBlend;
+        // 只染真实背景美术，正文、按钮和货币栏保持原色。
+        const tint = (node: Node | null | undefined, indoor = false) => {
+            if (!node || !isValid(node, true)) return;
+            const sprite = node.getComponent(Sprite);
+            if (sprite) sprite.color = new Color(
+                Math.round(255 - b * (indoor ? 55 : 148)),
+                Math.round(255 - b * (indoor ? 48 : 132)),
+                Math.round(255 - b * (indoor ? 22 : 76)), 255);
+        };
+        tint(this.recruitBackground);
+        tint(this.sheet?.getChildByName('图鉴正式大底板'));
+        tint(this.sheet?.getChildByName('宠物主页底板'), true);
+        this.advBgContainer?.children.forEach(n => tint(n));
         if (this.backgroundSprite && isValid(this.backgroundSprite.node, true)) {
             const r = Math.round(255 - b * 148);
             const g = Math.round(255 - b * 132);
@@ -12145,7 +12258,7 @@ export class Main extends Component {
 
     private updateDayNight(dt: number) {
         if (!this.isYardCameraPage()) {
-            if (this.nightBlend > 0.001) { this.applyDayNightVisuals(); }
+            this.applyDayNightVisuals();
             return;
         }
         this.dayNightClock = (this.dayNightClock + dt) % 300;
@@ -12163,8 +12276,9 @@ export class Main extends Component {
         if (Math.abs(this.nightBlend - target) > 0.002) {
             this.nightBlend += Math.sign(target - this.nightBlend) * Math.min(Math.abs(target - this.nightBlend), dt * 0.25);
             this.applyDayNightVisuals();
-        } else if (this.dayNightBadge && !this.dayNightBadge.active && !this.dialog) {
-            this.refreshDayNightBadge();
+        } else {
+            this.nightBlend = target;
+            this.applyDayNightVisuals();
         }
         // 夜晚进行约 35 秒后触发一次「深夜偷猫偷狗贼」危机事件
         if (this.isNight && !this.thiefTriggeredThisNight && this.dayNightClock >= 215 && this.page === 'home' && !this.dialog && Date.now() >= this.nightShieldUntil) {
@@ -12173,20 +12287,78 @@ export class Main extends Component {
         }
     }
 
+    private nightEffect: { node: Node; age: number; sparks: Array<{ node: Node; op: UIOpacity; vx: number; vy: number; bloom: number; index: number }> } | null = null;
+    private nightThiefTarget: number | null = null;
+    private appHidden = false;
+    private readonly nightFireworksCost = { currency: 'gems' as Currency, amount: 200 };
+
+    private clearNightEffects() {
+        if (this.nightEffect && isValid(this.nightEffect.node, true)) this.nightEffect.node.destroy();
+        this.nightEffect = null;
+        SoundManager.stopTransientSfx();
+    }
+
+    private playNightFireworks() {
+        this.clearNightEffects();
+        if (this.appHidden || !isValid(this.ui, true)) return;
+        // owner 是庭院页面，不是已关闭的警报弹窗；切页/隐藏/销毁立即清理。
+        const root = this.uiNode(this.ui, '庭院烟花', 0, 40, 600, 700);
+        const sparks: NonNullable<Main['nightEffect']>['sparks'] = [];
+        // 四朵错峰礼花，共96颗；只播放一条混音，扣费仍是一次驱赶。
+        for (let bloom = 0; bloom < 4; bloom++) for (let i = 0; i < 24; i++) {
+            const n = this.uiNode(root, '烟花火星-' + bloom + '-' + i, 0, -220, 12, 24);
+            const g = n.addComponent(Graphics);
+            g.fillColor = this.color(['#FFE38A', '#FF9DBE', '#AEE9FF', '#D4B4FF'][bloom]);
+            g.roundRect(-3, -9, 6, 18, 3); g.fill();
+            const a = (i % 12) / 12 * Math.PI * 2 + bloom * 0.21;
+            const speed = (i < 12 ? 100 : 190) * (bloom === 1 ? 1.2 : 0.85);
+            const op = n.addComponent(UIOpacity); op.opacity = 0;
+            sparks.push({ node: n, op, vx: Math.cos(a) * speed, vy: Math.sin(a) * speed, bloom, index: i });
+        }
+        this.nightEffect = { node: root, age: 0, sparks };
+        SoundManager.playSfx('fireworks');
+    }
+
+    private updateNightFireworks(dt: number) {
+        const fx = this.nightEffect;
+        if (!fx) return;
+        if (this.appHidden || this.page !== 'home' || !isValid(fx.node, true)) { this.clearNightEffects(); return; }
+        fx.age += dt;
+        if (fx.age >= 3.8) { this.clearNightEffects(); return; }
+        fx.sparks.forEach(s => {
+            const age = fx.age - s.bloom * 0.4;
+            const x = [-170, -35, 150, 65][s.bloom];
+            const y = [95, 200, 130, 255][s.bloom];
+            if (age < 0) { s.op.opacity = 0; return; }
+            if (age < 0.65) {
+                const p = Math.max(0, age - s.index * 0.006) / 0.65;
+                s.node.setPosition(x - 22 * (1 - p) * (1 - p), -220 + (y + 220) * p, 0);
+                s.op.opacity = Math.round(210 * (1 - s.index / 28));
+            } else {
+                const t = age - 0.65;
+                s.node.setPosition(x + s.vx * t, y + s.vy * t - 95 * t * t, 0);
+                s.node.setRotationFromEuler(0, 0, Math.atan2(s.vy - 190 * t, s.vx) * 180 / Math.PI - 90);
+                s.op.opacity = Math.round(255 * Math.pow(Math.max(0, 1 - t / 1.95), 1.4));
+            }
+        });
+    }
+
     public triggerNightThiefEvent(preferredPetId?: number) {
+        if (this.dialog || this.appHidden) return false;
         const candidates = this.data.pets.filter(p => !p.dead && !p.lost && !p.adventuring);
         if (!candidates.length) return false;
         const target = (typeof preferredPetId === 'number' ? candidates.find(p => p.id === preferredPetId) : null)
             || candidates[Math.floor(Math.random() * candidates.length)];
         const name = this.petDisplayName(target.id);
         const kind = BREEDS[target.id]?.kind === 'dog' ? '狗' : '猫';
-        SoundManager.playSfx('sick');
+        SoundManager.playSfx('alarm');
+        this.nightThiefTarget = target.id;
         this.showDialog(
             '🚨 深夜偷宠警报！',
-            `夜深了！一名偷${kind}贼潜入庭院，盯上了「${name}」！\n若不及时驱赶，「${name}」极有可能被抓走离世！\n• 看广告请保安：免费驱赶 + 赏 80 金币 + 整晚护院免疫！\n• 花 80 金币放烟花：立刻吓跑小偷！`,
+            `偷${kind}贼盯上了「${name}」！\n不及时驱赶，伙伴可能被抓走离世！\n看广告请保安：驱赶并获80金币\n本晚护院，免受偷宠贼侵扰\n放烟花：${this.nightFireworksCost.amount}钻石，立即驱赶`,
             [
                 { title: '看广告请保安', run: () => this.watchNightGuardAd(target.id) },
-                { title: '烟花驱赶', cost: { currency: 'coins', amount: 80 }, run: () => this.scareNightThiefWithCoins(target.id) },
+                { title: '烟花驱赶', cost: this.nightFireworksCost, run: () => this.scareNightThiefWithGems(target.id) },
             ],
         );
         // 若玩家直接点右上角 × 关闭放任不管，触发偷宠后果（55% 被抓走离世 / 45% 逃脱重伤）
@@ -12213,16 +12385,20 @@ export class Main extends Component {
         }, '广告未完整观看，小偷还在庭院外徘徊！');
     }
 
-    private scareNightThiefWithCoins(petId: number) {
-        if (this.data.coins < 80) { this.toast('金币不足 80，可点击「看广告请保安」免费驱赶！'); return; }
+    private scareNightThiefWithGems(petId: number) {
+        if (this.appHidden || this.nightThiefTarget !== petId) return;
+        const pet = this.data.pets.find(p => p.id === petId);
+        if (!pet || pet.dead || pet.lost) return;
+        const cost = this.nightFireworksCost;
+        if (this.data.gems < cost.amount) { this.toast(`钻石不足 ${cost.amount}，可点击「看广告请保安」免费驱赶！`); return; }
         const c = this.dailyCandidate();
-        c.coins -= 80;
+        c.gems -= cost.amount;
         const t = c.pets.find(p => p.id === petId);
         if (t && !t.dead) t.joy = Math.min(100, t.joy + 15);
         if (!this.commitShop(c)) return;
         this.closeDialog();
         this.renderHeader();
-        SoundManager.playSfx('happy');
+        this.playNightFireworks();
         this.toast(`🎆 烟花吓跑了偷宠贼！「${this.petDisplayName(petId)}」平安无事！`);
     }
 
@@ -12245,6 +12421,8 @@ export class Main extends Component {
     }
 
     update(dt: number) {
+        if (this.appHidden) return;
+        this.updateNightFireworks(Math.max(0, Math.min(dt, 0.1)));
         const clampedDt = Math.max(0, Math.min(dt, 0.1));
         this.updateYardBonuses(clampedDt);
         this.updateDayNight(clampedDt);
@@ -12623,6 +12801,9 @@ export class Main extends Component {
         if (Date.now() < this.noticeUntil) this.layoutNotice();
     }
     onDestroy() {
+        this.clearNightEffects();
+        this.brooms.forEach(b => { if (isValid(b.node, true)) b.node.destroy(); });
+        this.brooms = [];
         this.clearProfilePreview();
         this.clearRecruitBackground();
         this.closeGmPanel();

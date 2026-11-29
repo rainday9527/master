@@ -7,6 +7,8 @@
 
 export type BgmMode = 'none' | 'home' | 'adventure';
 export type SfxName =
+    | 'alarm'
+    | 'fireworks'
     | 'click'
     | 'reward'
     | 'place'
@@ -70,6 +72,53 @@ class SoundManagerImpl {
     private unlocked = false;
     private unlockBound = false;
     private lastSfxAt: Partial<Record<SfxName, number>> = {};
+
+    private transientSources: AudioScheduledSourceNode[] = [];
+    private transientUntil = 0;
+    private hidden = false;
+
+    public stopTransientSfx() {
+        this.transientSources.forEach(s => { try { s.stop(); } catch {} });
+        this.transientSources = [];
+        this.transientUntil = 0;
+    }
+
+    private playTransient(name: 'alarm' | 'fireworks', ctx: AudioContext) {
+        if (ctx.currentTime < this.transientUntil) return;
+        const duration = name === 'alarm' ? 0.58 : 3.8;
+        const buffer = ctx.createBuffer(1, Math.ceil(ctx.sampleRate * duration), ctx.sampleRate);
+        const samples = buffer.getChannelData(0);
+        // 自制PCM：柔和双音警报；烟花上行气流、低频爆开及衰减火星。无外部素材。
+        let noise = 0;
+        for (let i = 0; i < samples.length; i++) {
+            const t = i / ctx.sampleRate;
+            noise = noise * 0.72 + (Math.random() * 2 - 1) * 0.28;
+            if (name === 'alarm') {
+                const beat = t % 0.29;
+                const env = Math.min(1, beat / 0.015) * Math.max(0, 1 - beat / 0.24);
+                samples[i] = Math.sin(2 * Math.PI * (t < 0.29 ? 660 : 880) * t) * env * 0.18;
+            } else {
+                let mix = 0;
+                for (let bloom = 0; bloom < 4; bloom++) {
+                    const age = t - bloom * 0.4;
+                    if (age < 0) continue;
+                    if (age < 0.65) mix += noise * 0.055 * Math.sin(Math.PI * age / 0.65);
+                    else {
+                        const b = age - 0.65;
+                        const volume = bloom === 1 ? 1 : 0.7;
+                        mix += volume * (noise * 0.24 * Math.exp(-b * 3.4) + Math.sin(2 * Math.PI * (72 + bloom * 9) * b) * 0.13 * Math.exp(-b * 9));
+                    }
+                }
+                samples[i] = Math.max(-0.55, Math.min(0.55, mix));
+            }
+        }
+        const src = ctx.createBufferSource();
+        src.buffer = buffer; src.connect(ctx.destination);
+        this.transientSources.push(src);
+        this.transientUntil = ctx.currentTime + duration;
+        src.onended = () => { this.transientSources = this.transientSources.filter(s => s !== src); src.disconnect(); };
+        src.start();
+    }
 
     public init(bgmOn = true, sfxOn = true) {
         this.bgmEnabled = bgmOn;
@@ -156,6 +205,7 @@ class SoundManagerImpl {
 
     public setSfxEnabled(enabled: boolean) {
         this.sfxEnabled = enabled;
+        if (!enabled) this.stopTransientSfx();
     }
 
     public setBgmMode(mode: BgmMode) {
@@ -171,6 +221,8 @@ class SoundManagerImpl {
     }
 
     public onAppHide() {
+        this.hidden = true;
+        this.stopTransientSfx();
         this.stopBgmLoop();
         if (this.ctx && this.ctx.state === 'running') {
             this.ctx.suspend().catch(() => {});
@@ -178,6 +230,7 @@ class SoundManagerImpl {
     }
 
     public onAppShow() {
+        this.hidden = false;
         if (this.ctx && this.ctx.state === 'suspended') {
             this.ctx.resume().catch(() => {});
         }
@@ -322,7 +375,7 @@ class SoundManagerImpl {
     }
 
     public playSfx(name: SfxName) {
-        if (!this.sfxEnabled) return;
+        if (!this.sfxEnabled || this.hidden) return;
         const nowMs = Date.now();
         const cooldown = (name === 'cat_meow' || name === 'dog_bark') ? 450 : name === 'click' ? 60 : 140;
         if (nowMs - (this.lastSfxAt[name] || 0) < cooldown) return;
@@ -334,6 +387,7 @@ class SoundManagerImpl {
             ctx.resume().catch(() => {});
             return;
         }
+        if (name === 'alarm' || name === 'fireworks') { this.playTransient(name, ctx); return; }
         const t = ctx.currentTime + 0.005;
 
         switch (name) {
