@@ -9865,7 +9865,7 @@ export class Main extends Component {
         const intro = visitor.source === 'adventure'
             ? `「${visitor.bringerName || '伙伴'}」冒险回来时，把这只${kindLabel}「${breed.name}」领回了院门口！`
             : `一只毛发凌乱的${kindLabel}「${breed.name}」悄悄来到庭院门外，可怜巴巴地望着你……`;
-        const introLbl = this.text(content, intro, 88, 66, 480, 96, 24, '#4E2F1A');
+        const introLbl = this.text(content, intro, 88, 82, 480, 92, 24, '#4E2F1A');
         introLbl.horizontalAlign = Label.HorizontalAlign.LEFT;
         introLbl.isBold = true;
 
@@ -9882,14 +9882,14 @@ export class Main extends Component {
         const hintLbl = this.text(
             content,
             checkSummary,
-            88, checked ? -16 : -6, 480, 68, 19, checked === 'healthy_hungry' ? '#23823A' : '#A8442A',
+            88, checked ? -4 : 12, 480, 66, 19, checked === 'healthy_hungry' ? '#23823A' : '#A8442A',
         );
         hintLbl.horizontalAlign = Label.HorizontalAlign.LEFT;
         if (checked) hintLbl.isBold = true;
 
         // P0 高转化广告位：领养前「看广告免费体检」（提前透视好坏结果）
         if (!checked) {
-            const checkBtn = this.uiNode(content, '弹窗按钮-看广告体检', 88, -62, 286, 42);
+            const checkBtn = this.uiNode(content, '弹窗按钮-看广告体检', 88, -42, 286, 40);
             const cg = checkBtn.addComponent(Graphics);
             cg.fillColor = new Color(72, 152, 224, 240);
             cg.roundRect(-143, -21, 286, 42, 21); cg.fill();
