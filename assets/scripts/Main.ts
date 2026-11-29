@@ -33,8 +33,8 @@ export type { RewardedVideoProvider, RewardedVideoResult } from './TapTapRewarde
 const { ccclass } = _decorator;
 type Kind = 'cat' | 'dog';
 type Currency = 'gems' | 'coins';
-// 激励视频单次奖励（钻石 200 / 金币 500）；后续数值调整只改此处。
-const VIDEO_REWARDS: Record<Currency, number> = { gems: 200, coins: 500 };
+// 激励视频单次奖励（钻石 300 = 直接够单抽 1 次 / 金币 800）；后续数值调整只改此处。
+const VIDEO_REWARDS: Record<Currency, number> = { gems: 300, coins: 800 };
 type Page = 'login' | 'loading' | 'home' | 'recruit' | 'adventure' | 'album' | 'profile' | 'shop' | 'pet' | 'bag' | 'daily' | 'diary' | 'memorial' | 'layout' | 'signin' | 'settings';
 interface Pet {
     id: number;
@@ -86,6 +86,7 @@ interface PendingStrayVisitor {
     breedId: number;
     source: 'yard' | 'adventure';
     bringerName?: string;
+    checkedOutcome?: StrayAdoptOutcome;
 }
 interface ShopState { day: number; freeUsed: number; paidUsed: number; maxTime: number; revision: number; slots: ShopSlot[]; }
 interface Save {
@@ -258,6 +259,12 @@ export class Main extends Component {
     private pendingVisitors: PendingStrayVisitor[] = [];
     private nextYardVisitorAt = 0;
     private debuffBanner: Node | null = null;
+    private goalBanner: Node | null = null;
+    private yardBonuses: Array<{ id: number; kind: 'butterfly' | 'mound'; node: Node; wings?: [Node, Node]; x: number; z: number; phase: number; expiresAt: number }> = [];
+    private yardBonusNextId = 1;
+    private yardBonusCombo = 0;
+    private yardBonusComboUntil = 0;
+    private nextYardBonusAt = 0;
     private allDeadPrompted = false;
     private socialBubbles: SocialBubble[] = [];
     private fightClouds: Array<{ node: Node; a: Actor; b: Actor; x: number; z: number; age: number; duration: number; puffs: Node[]; sparks: Node[] }> = [];
@@ -635,13 +642,17 @@ export class Main extends Component {
             s.pets.forEach(p => {
                 if (p.dead) return;
                 const tr = PET_TRAITS[p.trait];
-                p.hunger = Math.max(0, p.hunger - hours * 4);
-                p.clean = Math.max(0, p.clean - hours * 3 * (tr.cleanDecayMult ?? 1));
-                p.joy = Math.max(0, p.joy - hours * 2 * (tr.joyDecayMult ?? 1));
-                p.energy = Math.min(100, p.energy + hours * 3);
-                if (p.hunger < 20 || p.clean < 30) {
-                    p.health = Math.max(0, p.health - hours * 5);
-                    if (p.health <= 0) p.dead = true;
+                p.hunger = Math.max(0, p.hunger - hours * 9);
+                p.clean = Math.max(0, p.clean - hours * 7 * (tr.cleanDecayMult ?? 1));
+                p.joy = Math.max(0, p.joy - hours * 5 * (tr.joyDecayMult ?? 1));
+                p.energy = Math.min(100, p.energy + hours * 4);
+                if (p.hunger < 25 || p.clean < 35) {
+                    p.health = Math.max(0, p.health - hours * 12);
+                    if (p.health <= 0) {
+                        p.dead = true;
+                        p.deathReason = '离线过久未照料生病离世';
+                        p.diedAt = Date.now();
+                    }
                 }
             });
             const validPoops: YardPoop[] = [];
@@ -4015,6 +4026,46 @@ export class Main extends Component {
         } finally { this.recruitBusy = false; }
     }
 
+    public watchRecruitFreeDrawAd() {
+        if (this.rewardedVideoPending) { this.toast('广告播放中，请勿重复请求'); return; }
+        this.requestRewardedAd(() => {
+            const now = Date.now();
+            const pool = BREEDS.map((_, i) => i);
+            const ids = drawRecruit(pool, 1);
+            const recruit = grantRecruit(this.data.recruit, ids, this.data.recruit.total + 1, this.data.recruit.claimed, 'single', now);
+            if (!recruit) return;
+            const pets = this.data.pets.map(p => ({ ...p }));
+            const added: Pet[] = [];
+            const toSpawn: Pet[] = [];
+            ids.forEach(id => {
+                const idx = pets.findIndex(p => p.id === id);
+                if (idx === -1) {
+                    const pet = this.makePet(id);
+                    pets.push(pet); added.push(pet); toSpawn.push(pet);
+                }
+            });
+            const base = this.dailyCandidate(now);
+            const candidate = { ...base, pets, recruit };
+            recordDaily(candidate.daily, 'recruit', 1);
+            recordAchievement(candidate.achievements!, 'recruit', 1);
+            if (!this.commitShop(candidate)) return;
+            toSpawn.forEach(p => {
+                if (!this.actors.some(a => a.pet.id === p.id)) this.spawnPet(p);
+            });
+            if (toSpawn.length > 0) this.allDeadPrompted = false;
+            this.syncActorVisibility();
+            this.refreshMemorialEntry();
+            this.refreshYardDebuffBanner();
+            this.refreshTaskRedDots();
+            this.renderHeader();
+            if (this.page === 'recruit') this.updateRecruit();
+            SoundManager.playSfx('recruit_ssr');
+            if (this.ui && isValid(this.ui, true)) {
+                this.showRecruitResultDialog('single', ids, new Set(added.map(p => p.id)), 0);
+            }
+        }, '广告未完整观看，未触发免费招募');
+    }
+
     private showRecruitResultDialog(mode: 'single' | 'ten' | 'reward', ids: number[], newIds: Set<number>, claimedMilestone = 0) {
         if (this.dialog) this.closeDialog();
         const isTen = ids.length > 1;
@@ -4585,6 +4636,18 @@ export class Main extends Component {
         // 招募规则按钮：位于「招募记录」正下方，点击查看完整招募概率与规则说明
         const rulesBtn = this.dailyButton(panel, '招募规则', 388, 368, 224, 58, () => this.showRecruitRulesDialog(), 24);
         rulesBtn.name = '查看招募规则按钮';
+        // P0 高转化广告位：招募页「看广告免费单抽 1 次」醒目按钮
+        const freeAdBtn = this.uiNode(panel, '看广告免费单抽按钮', 0, -196, 396, 62);
+        const fbg = freeAdBtn.addComponent(Graphics);
+        fbg.fillColor = new Color(235, 118, 42, 245);
+        fbg.roundRect(-198, -31, 396, 62, 31); fbg.fill();
+        fbg.lineWidth = 3; fbg.strokeColor = new Color(255, 238, 186, 255);
+        fbg.roundRect(-198, -31, 396, 62, 31); fbg.stroke();
+        const flbl = this.text(freeAdBtn, '▶ 看广告免费单抽 1 次', 0, 0, 360, 40, 26, '#FFFDF5');
+        flbl.isBold = true;
+        this.intercept(freeAdBtn); this.pressVisualFeedback(freeAdBtn);
+        freeAdBtn.on(Node.EventType.TOUCH_END, () => this.watchRecruitFreeDrawAd(), this);
+
         // 两个固定热区只缩放内部美术，价格使用原有钻石图标。
         const single = this.recruitButton(panel, '', 'normal', -240, -334, 460, 216, () => this.recruitTransaction('single'));
         single.name = '招募按钮-普通招募 · 300钻 / 1次';
@@ -9155,11 +9218,39 @@ export class Main extends Component {
             this.toast('挂机满 1 分钟才能开启宝箱哦（离线也会累计）');
             return false;
         }
+        const outfitAdvBonus = this.data.pets.filter(p => !p.dead && !p.lost).reduce((acc, p) => acc + (PET_OUTFITS.find(o => o.id === p.outfit)?.adventureBonus || 0) + (PET_COATS.find(co => co.id === p.coat)?.adventureBonus || 0), 0);
+        const baseCoins = Math.round(preview.coins * (1 + Math.min(0.8, outfitAdvBonus)));
+        const baseGems = Math.round(preview.gems * (1 + Math.min(0.5, outfitAdvBonus * 0.5)));
+        // 弹出「普通领取」vs「看广告 3 倍暴击」高转化选择弹窗
+        this.showDialog(
+            '开启挂机宝箱',
+            `已累计挂机 ${preview.minutes} 分钟！\n普通领取：金币 +${baseCoins}、钻石 +${baseGems}\n看广告 3 倍暴击：金币 +${baseCoins * 3}、钻石 +${baseGems * 3}！`,
+            [
+                { title: '看广告3倍领', run: () => this.watchAdventureChest3xAd() },
+                { title: '普通领取', run: () => { this.closeDialog(); this.executeAdventureChestClaim(1); } },
+            ],
+        );
+        return true;
+    }
+
+    public watchAdventureChest3xAd() {
+        if (this.rewardedVideoPending) { this.toast('广告播放中，请勿重复请求'); return; }
+        this.requestRewardedAd(() => {
+            this.closeDialog();
+            this.executeAdventureChestClaim(3);
+        }, '广告未完整观看，仍可普通领取宝箱');
+    }
+
+    private executeAdventureChestClaim(mult: 1 | 3): boolean {
+        const start = this.data.adventureIdleStart || Date.now();
+        const aliveCount = this.data.pets.filter(p => !p.dead && !p.lost).length;
+        const preview = calcIdleRewardPreview(Date.now() - start, aliveCount);
+        if (!preview.ready) return false;
         const bonusItems = rollIdleBonusItems(preview.itemCount);
         const outfitAdvBonus = this.data.pets.filter(p => !p.dead && !p.lost).reduce((acc, p) => acc + (PET_OUTFITS.find(o => o.id === p.outfit)?.adventureBonus || 0) + (PET_COATS.find(co => co.id === p.coat)?.adventureBonus || 0), 0);
         const outfitXpBonus = this.data.pets.filter(p => !p.dead && !p.lost).reduce((acc, p) => acc + (PET_OUTFITS.find(o => o.id === p.outfit)?.xpBonus || 0) + (PET_COATS.find(co => co.id === p.coat)?.xpBonus || 0), 0);
-        const finalCoins = Math.round(preview.coins * (1 + Math.min(0.8, outfitAdvBonus)));
-        const finalGems = Math.round(preview.gems * (1 + Math.min(0.5, outfitAdvBonus * 0.5)));
+        const finalCoins = Math.round(preview.coins * (1 + Math.min(0.8, outfitAdvBonus))) * mult;
+        const finalGems = Math.round(preview.gems * (1 + Math.min(0.5, outfitAdvBonus * 0.5))) * mult;
         const c = this.dailyCandidate();
         c.coins = Math.min(100000000, c.coins + finalCoins);
         c.gems = Math.min(100000000, c.gems + finalGems);
@@ -9171,7 +9262,6 @@ export class Main extends Component {
         recordAchievement(c.achievements!, 'adventure');
         if (!this.commitShop(c)) return false;
 
-        // 切换为开启发光宝箱（在开箱弹跳瞬间翻盖）+ 记录到冒险日记
         this.advChestOpenUntil = Date.now() + 2800;
         const firstItem = bonusItems[0];
         const itemSummary = bonusItems.map(bi => `${findItem(bi.id)?.name || bi.id}×${bi.count}`).join('、');
@@ -9179,8 +9269,8 @@ export class Main extends Component {
             petId: this.data.pets[0]?.id ?? 0,
             petName: '冒险小队',
             type: 'chest',
-            title: '开启挂机宝箱',
-            text: `开启了累计 ${preview.minutes} 分钟的冒险宝箱：金币 +${finalCoins}、钻石 +${finalGems}${itemSummary ? '，带回 ' + itemSummary : ''}！`,
+            title: mult === 3 ? '3倍暴击挂机宝箱' : '开启挂机宝箱',
+            text: `开启了累计 ${preview.minutes} 分钟的冒险宝箱${mult === 3 ? '（3倍暴击）' : ''}：金币 +${finalCoins}、钻石 +${finalGems}${itemSummary ? '，带回 ' + itemSummary : ''}！`,
             itemId: firstItem?.id,
             itemCount: firstItem?.count,
             coins: finalCoins,
@@ -9193,10 +9283,9 @@ export class Main extends Component {
         if (finalGems > 0) grantRewards.push({ kind: 'gems', amount: finalGems });
         bonusItems.forEach(bi => grantRewards.push({ kind: 'item', itemId: bi.id, amount: bi.count }));
         this.playChestOpenEffect();
-        const dialogTitle = `累计挂机 ${preview.minutes} 分钟 · 满载而归！`;
-        // 先完整播放分段开箱特效，再弹出带通用底图的图标+数字奖励面板
+        const dialogTitle = `累计挂机 ${preview.minutes} 分钟 · ${mult === 3 ? '3倍暴击大丰收！' : '满载而归！'}`;
         this.scheduleOnce(() => {
-            if (isValid(this, true)) this.showRewardGrantDialog('冒险宝箱已开启！', grantRewards, dialogTitle, '太棒了');
+            if (isValid(this, true)) this.showRewardGrantDialog(mult === 3 ? '3倍暴击宝箱已开启！' : '冒险宝箱已开启！', grantRewards, dialogTitle, '太棒了');
         }, 1.35);
         return true;
     }
@@ -9577,15 +9666,22 @@ export class Main extends Component {
     }
 
     private pickStrayBreedId(): number {
+        // P0 经济保护：流浪访客仅限 R / SR 品质（SSR / SSSR 传说伙伴保留为招募抽卡专属稀缺目标）
         const owned = new Set(this.data.pets.map(p => p.id));
         const dead = new Set(this.data.pets.filter(p => p.dead).map(p => p.id));
-        const unowned = BREEDS.map((_, i) => i).filter(i => !owned.has(i));
-        if (unowned.length && Math.random() < 0.72) {
+        const eligible = BREEDS.map((b, i) => ({ b, i })).filter(({ b }) => b.rarity === 'R' || b.rarity === 'SR').map(x => x.i);
+        const unowned = eligible.filter(i => !owned.has(i));
+        if (unowned.length && Math.random() < 0.65) {
             return unowned[Math.floor(Math.random() * unowned.length)];
         }
-        const alivePool = BREEDS.map((_, i) => i).filter(i => !dead.has(i));
-        const pool = alivePool.length ? alivePool : BREEDS.map((_, i) => i);
+        const alivePool = eligible.filter(i => !dead.has(i));
+        const pool = alivePool.length ? alivePool : eligible;
         return pool[Math.floor(Math.random() * pool.length)];
+    }
+
+    private rollStrayOutcome(): StrayAdoptOutcome {
+        const r = Math.random();
+        return r < 0.42 ? 'healthy_hungry' : r < 0.68 ? 'sick_contagion' : r < 0.88 ? 'dirty_contagion' : 'multi_drain';
     }
 
     public triggerStrayVisitor(source: 'yard' | 'adventure' = 'yard', breedId?: number, bringerName?: string) {
@@ -9616,42 +9712,117 @@ export class Main extends Component {
         this.dirty = true;
     }
 
+    public watchYardCureAllAd() {
+        if (this.rewardedVideoPending) { this.toast('广告播放中，请勿重复请求'); return; }
+        this.requestRewardedAd(() => {
+            const c = this.dailyCandidate();
+            c.yardDebuffs = [];
+            c.pets = c.pets.map(p => p.dead || p.lost ? p : { ...p, health: 100, clean: Math.max(p.clean, 90), injured: false });
+            if (!this.commitShop(c)) return;
+            this.actors.forEach(a => {
+                const updated = this.data.pets.find(p => p.id === a.pet.id);
+                if (updated) { a.pet = updated; a.timer = -1.4; void this.refreshPetAppearance(updated.id); }
+            });
+            this.closeDialog();
+            this.refreshYardDebuffBanner();
+            this.renderHeader();
+            SoundManager.playSfx('happy');
+            this.toast('全庭院已彻底消毒治愈，毛孩子们全部恢复满健康啦！');
+        }, '广告未完整观看，传染状态尚未解除');
+    }
+
     public refreshYardDebuffBanner() {
         const active = this.getActiveYardDebuffs();
         if (this.page !== 'home' || !active.length || !isValid(this.ui, true)) {
             if (this.debuffBanner && isValid(this.debuffBanner, true)) {
                 this.debuffBanner.active = false;
             }
+            this.refreshGoalBanner();
             return;
         }
+        if (this.goalBanner && isValid(this.goalBanner, true)) this.goalBanner.active = false;
         if (!this.debuffBanner || !isValid(this.debuffBanner, true)) {
-            this.debuffBanner = this.uiNode(this.ui, '庭院异常状态横幅', 0, 0, 680, 56);
+            this.debuffBanner = this.uiNode(this.ui, '庭院异常状态横幅', 0, 0, 720, 58);
             const g = this.debuffBanner.addComponent(Graphics);
-            g.fillColor = new Color(186, 46, 38, 228);
-            g.roundRect(-340, -28, 680, 56, 28);
+            g.fillColor = new Color(186, 46, 38, 232);
+            g.roundRect(-360, -29, 720, 58, 29);
             g.fill();
             g.lineWidth = 3;
             g.strokeColor = new Color(255, 232, 184, 240);
-            g.roundRect(-340, -28, 680, 56, 28);
+            g.roundRect(-360, -29, 720, 58, 29);
             g.stroke();
-            const lbl = this.text(this.debuffBanner, '', 0, 0, 640, 38, 22, '#FFF9EC');
+            const lbl = this.text(this.debuffBanner, '', 0, 0, 690, 38, 21, '#FFF9EC');
             lbl.isBold = true;
             lbl.node.name = '异常横幅文字';
+            this.intercept(this.debuffBanner);
+            this.pressVisualFeedback(this.debuffBanner);
+            this.debuffBanner.on(Node.EventType.TOUCH_END, () => {
+                if (this.dialog) return;
+                this.showDialog(
+                    '庭院紧急消毒治愈',
+                    '当前庭院正处于传染异常状态，所有猫狗状态加速下降！\n看广告可立刻全院消毒并让全部存活猫狗恢复满健康与洁净！',
+                    [
+                        { title: '看广告一键治愈', run: () => this.watchYardCureAllAd() },
+                        { title: '稍后处理', run: () => this.closeDialog() },
+                    ],
+                );
+            }, this);
         }
         this.debuffBanner.active = true;
         const primary = active[0];
         const remSec = Math.max(1, Math.ceil((primary.expiresAt - Date.now()) / 1000));
         const mm = String(Math.floor(remSec / 60)).padStart(2, '0');
         const ss = String(remSec % 60).padStart(2, '0');
-        const extra = active.length > 1 ? ` 等${active.length}项` : '';
         const lbl = this.debuffBanner.getChildByName('异常横幅文字')?.getComponent(Label);
-        if (lbl) lbl.string = `⚠ 庭院状态：${primary.label}${extra}（${mm}:${ss}）`;
+        if (lbl) lbl.string = `⚠ ${primary.label}（${mm}:${ss}）· 点此看广告一键治愈`;
         const bounds = this.chromeBounds();
         const topScale = this.top ? this.top.scale.y : 1;
-        const bannerScale = Math.min(1, (bounds.right - bounds.left - 36) / 680);
+        const bannerScale = Math.min(1, (bounds.right - bounds.left - 36) / 720);
         this.debuffBanner.setScale(bannerScale, bannerScale, 1);
         const topY = this.top ? this.top.position.y - 114 * topScale - 36 * bannerScale : bounds.top - 160;
         this.debuffBanner.setPosition((bounds.left + bounds.right) / 2, topY, 0);
+    }
+
+    /** P1 主城当前阶段小目标条（仅在无异常红条时显示，指引前 5 分钟爽点目标） */
+    public refreshGoalBanner() {
+        if (!this.data || !this.ui || (typeof isValid === 'function' && !isValid(this.ui, true))) return;
+        const hasDebuff = this.getActiveYardDebuffs().length > 0;
+        if (this.page !== 'home' || hasDebuff) {
+            if (this.goalBanner && isValid(this.goalBanner, true)) this.goalBanner.active = false;
+            return;
+        }
+        const ownedCount = this.data.pets.length;
+        const targetCount = ownedCount < 3 ? 3 : ownedCount < 5 ? 5 : ownedCount < 8 ? 8 : ownedCount < 12 ? 12 : 18;
+        const goalText = ownedCount < 18
+            ? `🎯 小目标：收集 ${targetCount} 只萌宠（${ownedCount}/${targetCount}）· 点此去招募/抓彩蛋`
+            : `✨ 满图鉴庭院！抓草坪闪光蝴蝶/土堆领暴击金币钻石`;
+        if (!this.goalBanner || !isValid(this.goalBanner, true)) {
+            this.goalBanner = this.uiNode(this.ui, '庭院小目标横幅', 0, 0, 620, 48);
+            const g = this.goalBanner.addComponent(Graphics);
+            g.fillColor = new Color(76, 48, 26, 192);
+            g.roundRect(-310, -24, 620, 48, 24); g.fill();
+            g.lineWidth = 2.5; g.strokeColor = new Color(255, 224, 152, 225);
+            g.roundRect(-310, -24, 620, 48, 24); g.stroke();
+            const lbl = this.text(this.goalBanner, '', 0, 0, 590, 34, 20, '#FFF8E4');
+            lbl.isBold = true;
+            lbl.node.name = '小目标横幅文字';
+            this.intercept(this.goalBanner);
+            this.pressVisualFeedback(this.goalBanner);
+            this.goalBanner.on(Node.EventType.TOUCH_END, () => {
+                if (this.dialog) return;
+                if (this.data.pets.length < 18) this.open('recruit');
+                else this.open('adventure');
+            }, this);
+        }
+        this.goalBanner.active = true;
+        const lbl = this.goalBanner.getChildByName('小目标横幅文字')?.getComponent(Label);
+        if (lbl) lbl.string = goalText;
+        const bounds = this.chromeBounds();
+        const topScale = this.top ? this.top.scale.y : 1;
+        const bannerScale = Math.min(1, (bounds.right - bounds.left - 44) / 620);
+        this.goalBanner.setScale(bannerScale, bannerScale, 1);
+        const topY = this.top ? this.top.position.y - 114 * topScale - 34 * bannerScale : bounds.top - 160;
+        this.goalBanner.setPosition((bounds.left + bounds.right) / 2, topY, 0);
     }
 
     public showStrayVisitorDialog(visitor: PendingStrayVisitor) {
@@ -9698,12 +9869,42 @@ export class Main extends Component {
         introLbl.horizontalAlign = Label.HorizontalAlign.LEFT;
         introLbl.isBold = true;
 
+        const checked = visitor.checkedOutcome;
+        const checkSummary = checked === 'healthy_hungry'
+            ? '✅ 体检结果：健康无病，只是饿了脏了（领养送 +30 金币）！'
+            : checked === 'sick_contagion'
+                ? '⚠ 体检警告：携带病菌！领养将触发全院健康加速下降！'
+                : checked === 'dirty_contagion'
+                    ? '⚠ 体检警告：满身跳蚤脏污！领养将导致全院清洁狂掉！'
+                    : checked === 'multi_drain'
+                        ? '🚨 体检高危：重度衰弱传染！领养将引发全状态狂掉！'
+                        : '领养后立刻揭晓：可能健康只是饿了脏了，也可能携带病菌/跳蚤导致全院状态狂掉！';
         const hintLbl = this.text(
             content,
-            '领养后立刻揭晓：可能健康只是饿了脏了，也可能携带病菌/跳蚤导致庭院全员状态加速下降甚至病危！',
-            88, -20, 480, 78, 19, '#A8442A',
+            checkSummary,
+            88, checked ? -16 : -6, 480, 68, 19, checked === 'healthy_hungry' ? '#23823A' : '#A8442A',
         );
         hintLbl.horizontalAlign = Label.HorizontalAlign.LEFT;
+        if (checked) hintLbl.isBold = true;
+
+        // P0 高转化广告位：领养前「看广告免费体检」（提前透视好坏结果）
+        if (!checked) {
+            const checkBtn = this.uiNode(content, '弹窗按钮-看广告体检', 88, -62, 286, 42);
+            const cg = checkBtn.addComponent(Graphics);
+            cg.fillColor = new Color(72, 152, 224, 240);
+            cg.roundRect(-143, -21, 286, 42, 21); cg.fill();
+            const cl = this.text(checkBtn, '🔍 看广告免费体检', 0, 0, 268, 32, 20, '#FFFFFF');
+            cl.isBold = true;
+            this.intercept(checkBtn); this.pressVisualFeedback(checkBtn);
+            checkBtn.on(Node.EventType.TOUCH_END, () => {
+                if (this.rewardedVideoPending) return;
+                const rolled = this.rollStrayOutcome();
+                this.requestRewardedAd(() => {
+                    visitor.checkedOutcome = rolled;
+                    this.showStrayVisitorDialog(visitor);
+                }, '广告未完整观看，未完成体检');
+            }, this);
+        }
 
         // 底部双按钮：领养它 / 忍痛放弃
         const adoptBtn = this.shopArt(content, 'buy', -230 * ratio, -160 * ratio, 380 * ratio, 380 * ratio * 120 / 321);
@@ -9724,9 +9925,7 @@ export class Main extends Component {
     public adoptStrayVisitor(visitor: PendingStrayVisitor, forcedOutcome?: StrayAdoptOutcome): StrayAdoptOutcome {
         const breed = BREEDS[visitor.breedId] || BREEDS[0];
         const kindLabel = breed.kind === 'dog' ? '流浪狗' : '流浪猫';
-        const r = Math.random();
-        const outcome: StrayAdoptOutcome = forcedOutcome
-            || (r < 0.45 ? 'healthy_hungry' : r < 0.70 ? 'sick_contagion' : r < 0.90 ? 'dirty_contagion' : 'multi_drain');
+        const outcome: StrayAdoptOutcome = forcedOutcome || visitor.checkedOutcome || this.rollStrayOutcome();
 
         const existing = this.data.pets.find(p => p.id === visitor.breedId);
         let grantNote = '';
@@ -10348,7 +10547,7 @@ export class Main extends Component {
     private yardPoopLayoutKey = '';
 
     private yardUIRects() {
-        const nodes = [this.top, this.bottom, this.sheet, this.yardZoomHud,
+        const nodes = [this.top, this.bottom, this.sheet, this.yardZoomHud, this.debuffBanner, this.goalBanner,
             ...['庭院布置入口', '每日签到入口', '游戏设置入口', '每日任务入口', '冒险日记入口', '后院纪念角入口', 'GM调试入口'].map(name => this.ui.getChildByName(name))];
         return nodes.filter((n): n is Node => !!n && isValid(n, true) && n.activeInHierarchy).map(n => {
             const r = n.getComponent(UITransform)!.getBoundingBoxToWorld();
@@ -10573,6 +10772,18 @@ export class Main extends Component {
             return;
         }
         if (this.isTouchOnUI(location)) return;
+        // P1 优先检测是否点中庭院闪光金蝴蝶 / 神秘藏宝土堆彩蛋！
+        if (this.page === 'home' && this.yardBonuses.length) {
+            let hitBonus: typeof this.yardBonuses[number] | null = null, bestBD = 78;
+            this.yardBonuses.forEach(b => {
+                if (!isValid(b.node, true) || !b.node.active) return;
+                const yOff = b.kind === 'butterfly' ? 0.65 : 0.25;
+                const proj = this.worldCamera.worldToScreen(new Vec3(b.node.position.x, yOff, b.node.position.z), new Vec3());
+                const d = Vec2.distance(location, new Vec2(proj.x, proj.y));
+                if (proj.z >= 0 && proj.z <= 1 && d < bestBD) { bestBD = d; hitBonus = b; }
+            });
+            if (hitBonus) { this.collectYardBonus((hitBonus as typeof this.yardBonuses[number]).id); return; }
+        }
         // 优先检测是否点中庭院 3D 便便，点击即可清理。
         if (this.page === 'home' || this.page === 'pet') {
             this.refreshYardPoopPositions();
@@ -10936,22 +11147,22 @@ export class Main extends Component {
                     * (hasMultiDrain ? 2.2 : 1);
                 const joyMult = trs.reduce((acc, t) => acc * (t.joyDecayMult ?? 1), 1);
                 const energyMult = trs.reduce((acc, t) => acc * (t.energyDecayMult ?? 1), 1);
-                p.hunger = Math.max(0, p.hunger - (1 + (hasMultiDrain ? 1.8 : 0)));
+                p.hunger = Math.max(0, p.hunger - (2.2 + (hasMultiDrain ? 2.4 : 0)));
                 // 小院便便越多，清洁度下降越快（3坨及以上触发加速惩罚）；跳蚤/衰弱 debuff 进一步传染加速下降。
-                const poopPenalty = poopCount >= 3 ? poopCount * 1.15 : poopCount * 0.6;
-                p.clean = Math.max(0, p.clean - (0.7 + poopPenalty) * cleanMult);
+                const poopPenalty = poopCount >= 3 ? poopCount * 1.35 : poopCount * 0.75;
+                p.clean = Math.max(0, p.clean - (1.4 + poopPenalty) * cleanMult);
                 const outfitDef = PET_OUTFITS.find(o => o.id === p.outfit);
                 const coatDef = PET_COATS.find(co => co.id === p.coat);
                 const outfitDecay = (outfitDef?.decayMult ?? 1) * (coatDef?.decayMult ?? 1);
-                p.joy = Math.max(0, p.joy - (0.5 + (p.hunger < 20 ? 0.5 : 0) + (p.clean < 30 ? 0.4 : 0) + (hasMultiDrain ? 1.5 : 0)) * joyMult * outfitDecay);
-                p.energy = Math.max(0, p.energy - 0.35 * energyMult);
+                p.joy = Math.max(0, p.joy - (0.9 + (p.hunger < 25 ? 0.8 : 0) + (p.clean < 35 ? 0.7 : 0) + (hasMultiDrain ? 2.0 : 0)) * joyMult * outfitDecay);
+                p.energy = Math.max(0, p.energy - 0.55 * energyMult);
                 let hDrop = 0;
-                if (p.hunger < 20 || p.clean < 30) {
-                    hDrop += ((p.hunger < 20 ? 1.6 : 0) + (p.clean < 30 ? 1.8 : 0) + (poopCount >= 3 ? 0.6 : 0)) * outfitDecay;
+                if (p.hunger < 25 || p.clean < 35) {
+                    hDrop += ((p.hunger < 25 ? 3.8 : 0) + (p.clean < 35 ? 3.6 : 0) + (poopCount >= 3 ? 1.2 : 0)) * outfitDecay;
                 }
-                if (hasHealthDrain) hDrop += 2.6;
-                if (hasMultiDrain) hDrop += 2.2;
-                if (hasCleanDrain && p.clean < 30) hDrop += 1.0;
+                if (hasHealthDrain) hDrop += 5.5;
+                if (hasMultiDrain) hDrop += 4.8;
+                if (hasCleanDrain && p.clean < 35) hDrop += 2.2;
                 if (hDrop > 0) {
                     p.health = Math.max(0, p.health - hDrop);
                     if (p.health <= 0) {
@@ -10970,6 +11181,15 @@ export class Main extends Component {
                 }
             }
             this.dirty = true; if (this.page === 'pet') this.open('pet');
+        }
+        // P1 庭院主动交互彩蛋：每 18~26 秒在草坪随机刷出闪光金蝴蝶或神秘藏宝土堆（最多 2 个），点击爆金币钻石雨！
+        if (this.page === 'home' && !this.dialog && this.yardBonuses.length < 2) {
+            if (!this.nextYardBonusAt) {
+                this.nextYardBonusAt = nowTick + 10000;
+            } else if (nowTick >= this.nextYardBonusAt) {
+                this.nextYardBonusAt = nowTick + 18000 + Math.floor(Math.random() * 8000);
+                this.spawnYardBonus();
+            }
         }
         // 庭院随机流浪访客（每 150~210 秒在主城空闲时触发一次）
         if (this.page === 'home' && !this.dialog && !this.pendingVisitors.length) {
@@ -11674,7 +11894,107 @@ export class Main extends Component {
         });
     }
 
+    /** P1 庭院闪光金蝴蝶 / 神秘藏宝土堆 3D 交互彩蛋 */
+    public spawnYardBonus(kind?: 'butterfly' | 'mound') {
+        if (!this.world || !isValid(this.world, true)) return null;
+        const chosen: 'butterfly' | 'mound' = kind || (Math.random() < 0.55 ? 'butterfly' : 'mound');
+        const id = this.yardBonusNextId++;
+        const x = this.yardPanX + (Math.random() - 0.5) * 6.5;
+        const z = this.yardPanZ + (Math.random() - 0.5) * 6.5;
+        const cx = Math.max(this.yardMinX + 1.2, Math.min(this.yardMaxX - 1.2, x));
+        const cz = Math.max(this.yardMinZ + 1.2, Math.min(this.yardMaxZ - 1.2, z));
+        const root = new Node('庭院彩蛋-' + chosen + '-' + id);
+        root.layer = Layers.Enum.DEFAULT;
+        this.world.addChild(root);
+        root.setPosition(cx, 0, cz);
+        let wings: [Node, Node] | undefined;
+        if (chosen === 'butterfly') {
+            this.shape(root, 'sphere', '#FFF4A3', [0, 0.65, 0], [0.12, 0.12, 0.24]);
+            const wl = new Node('金蝶左翅'); wl.layer = Layers.Enum.DEFAULT; root.addChild(wl); wl.setPosition(-0.04, 0.66, 0);
+            this.shape(wl, 'sphere', '#FFD44D', [-0.22, 0.04, 0.04], [0.36, 0.04, 0.28], [0, 12, 18]);
+            this.shape(wl, 'sphere', '#FFF2A6', [-0.18, 0.04, -0.14], [0.24, 0.04, 0.20], [0, -14, 14]);
+            const wr = new Node('金蝶右翅'); wr.layer = Layers.Enum.DEFAULT; root.addChild(wr); wr.setPosition(0.04, 0.66, 0);
+            this.shape(wr, 'sphere', '#FFD44D', [0.22, 0.04, 0.04], [0.36, 0.04, 0.28], [0, -12, -18]);
+            this.shape(wr, 'sphere', '#FFF2A6', [0.18, 0.04, -0.14], [0.24, 0.04, 0.20], [0, 14, -14]);
+            wings = [wl, wr];
+        } else {
+            // 神秘闪光藏宝土堆
+            this.shape(root, 'sphere', '#A66F42', [0, 0.10, 0], [0.68, 0.26, 0.62]);
+            this.shape(root, 'sphere', '#8A5832', [0.14, 0.14, 0.10], [0.34, 0.18, 0.30]);
+            this.shape(root, 'box', '#FFE04D', [0, 0.42, 0], [0.30, 0.06, 0.06]);
+            this.shape(root, 'box', '#FFE04D', [0, 0.42, 0], [0.06, 0.30, 0.06]);
+            this.shape(root, 'box', '#FFF9CC', [0, 0.42, 0], [0.06, 0.06, 0.30]);
+        }
+        const entry = { id, kind: chosen, node: root, wings, x: cx, z: cz, phase: Math.random() * Math.PI * 2, expiresAt: Date.now() + 26000 };
+        this.yardBonuses.push(entry);
+        return entry;
+    }
+
+    public collectYardBonus(id: number): boolean {
+        const idx = this.yardBonuses.findIndex(b => b.id === id);
+        if (idx === -1) return false;
+        const b = this.yardBonuses.splice(idx, 1)[0];
+        if (isValid(b.node, true)) { b.node.active = false; b.node.destroy(); }
+        const now = Date.now();
+        this.yardBonusCombo = now <= this.yardBonusComboUntil ? Math.min(3, this.yardBonusCombo + 1) : 1;
+        this.yardBonusComboUntil = now + 45000;
+        const mult = this.yardBonusCombo >= 3 ? 2.0 : this.yardBonusCombo === 2 ? 1.5 : 1.0;
+        const coins = Math.round((35 + Math.floor(Math.random() * 40)) * mult);
+        const critGems = Math.random() < 0.28 ? Math.round((5 + Math.floor(Math.random() * 7)) * mult) : 0;
+        const c = this.dailyCandidate();
+        c.coins = Math.min(100000000, c.coins + coins);
+        if (critGems > 0) c.gems = Math.min(100000000, c.gems + critGems);
+        if (!this.commitShop(c)) return false;
+        SoundManager.playSfx('happy');
+        this.renderHeader();
+        // 让庭院所有存活小猫小狗一起开心跳跃欢呼！
+        const cheer = b.kind === 'butterfly' ? '抓到金蝴蝶啦！' : '挖出大宝藏啦！';
+        this.actors.forEach((a, i) => {
+            if (a.pet.dead || a.pet.lost || a.pet.adventuring || a.dying) return;
+            a.timer = -1.5;
+            if (i < 2) this.showSocialBubble(a, i === 0 ? -1 : 1, cheer);
+        });
+        const rewards: RewardGrantItem[] = [{ kind: 'coins', amount: coins }];
+        if (critGems > 0) rewards.push({ kind: 'gems', amount: critGems });
+        const tag = this.yardBonusCombo > 1 ? `连击 ×${this.yardBonusCombo} 暴击` : (b.kind === 'butterfly' ? '捕捉金蝴蝶' : '庭院挖宝');
+        this.showRewardToast(rewards, tag);
+        return true;
+    }
+
+    private updateYardBonuses(dt: number) {
+        if (!this.yardBonuses.length) return;
+        const now = Date.now();
+        const show = this.page === 'home';
+        this.yardBonuses = this.yardBonuses.filter(b => {
+            if (!isValid(b.node, true) || now >= b.expiresAt) {
+                if (isValid(b.node, true)) { b.node.active = false; b.node.destroy(); }
+                return false;
+            }
+            b.node.active = show;
+            if (!show) return true;
+            b.phase += dt;
+            if (b.kind === 'butterfly') {
+                const bx = b.x + Math.sin(b.phase * 1.4) * 0.55;
+                const bz = b.z + Math.cos(b.phase * 1.1) * 0.45;
+                const by = Math.sin(b.phase * 4.2) * 0.14;
+                b.node.setPosition(bx, by, bz);
+                b.node.setRotationFromEuler(0, (b.phase * 75) % 360, 0);
+                if (b.wings) {
+                    const flap = Math.sin(b.phase * 18) * 32;
+                    b.wings[0].setRotationFromEuler(0, 0, flap);
+                    b.wings[1].setRotationFromEuler(0, 0, -flap);
+                }
+            } else {
+                const s = 1 + Math.sin(b.phase * 5.2) * 0.10;
+                b.node.setScale(s, s, s);
+                b.node.setRotationFromEuler(0, (b.phase * 45) % 360, 0);
+            }
+            return true;
+        });
+    }
+
     update(dt: number) {
+        this.updateYardBonuses(Math.max(0, Math.min(dt, 0.1)));
         const delta = Math.max(0, Math.min(dt, 0.1));
         const steps = Math.max(1, Math.ceil(delta / (1 / 60))), step = delta / steps;
         const expiredActors: Actor[] = [];

@@ -103,9 +103,9 @@ export function calcIdleRewardPreview(elapsedMs: number, alivePetCount: number):
     const cappedMs = Math.max(0, Math.min(MAX_IDLE_MS, elapsedMs));
     const minutes = Math.floor(cappedMs / 60000);
     const petMult = 1 + Math.min(6, Math.max(1, alivePetCount) - 1) * 0.14;
-    const coins = minutes >= 1 ? Math.max(15, Math.round(minutes * 3.2 * petMult)) : 0;
-    // 挂机钻石产出大幅提升：每分钟随存活伙伴数成长，每小时约 45~75 钻，24 小时满挂机可达 900~1500+ 钻
-    const gems = minutes >= 1 ? Math.max(3, Math.round(minutes * 0.65 * petMult) + Math.floor(minutes / 60) * 10) : 0;
+    const coins = minutes >= 1 ? Math.max(20, Math.round(minutes * 3.5 * petMult)) : 0;
+    // 挂机产钻保持健康节奏：每小时约 18~28 钻，24 小时满挂机约 280~450 钻（配合看广告 3 倍暴击拉升转化）
+    const gems = minutes >= 1 ? Math.max(2, Math.round(minutes * 0.24 * petMult) + Math.floor(minutes / 60) * 4) : 0;
     const itemCount = minutes >= 30 ? Math.min(6, Math.floor(minutes / 30)) : (minutes >= 5 ? 1 : 0);
     return { cappedMs, minutes, ready: minutes >= 1, coins, gems, itemCount };
 }
@@ -215,12 +215,12 @@ export function rollAdventureEvent(
         return pool[Math.floor(random() * pool.length)] || ITEM_CATALOG[0];
     };
 
-    // 高危极端事件：仅当健康与心情均极低时有极低概率触发猫狗贩子
-    if (health < 25 && joy < 25 && r < 0.04) {
+    // 高危极端事件：健康偏低或心情低落时有 7% 概率遭遇猫狗贩子（增强危机感与纪念角复活闭环）
+    if ((health < 45 || joy < 35) && r < 0.07) {
         return makeTraffickerDeathOutcome(petName);
     }
-    // 走丢事件（约 4%）
-    if (r < 0.08) {
+    // 走丢事件（约 6%）
+    if (r < 0.13) {
         return makeLostOutcome(petName);
     }
     // 捡到吃的（24%）
