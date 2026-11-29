@@ -642,12 +642,12 @@ export class Main extends Component {
             s.pets.forEach(p => {
                 if (p.dead) return;
                 const tr = PET_TRAITS[p.trait];
-                p.hunger = Math.max(0, p.hunger - hours * 9);
-                p.clean = Math.max(0, p.clean - hours * 7 * (tr.cleanDecayMult ?? 1));
-                p.joy = Math.max(0, p.joy - hours * 5 * (tr.joyDecayMult ?? 1));
+                p.hunger = Math.max(0, p.hunger - hours * 6);
+                p.clean = Math.max(0, p.clean - hours * 5 * (tr.cleanDecayMult ?? 1));
+                p.joy = Math.max(0, p.joy - hours * 4 * (tr.joyDecayMult ?? 1));
                 p.energy = Math.min(100, p.energy + hours * 4);
                 if (p.hunger < 25 || p.clean < 35) {
-                    p.health = Math.max(0, p.health - hours * 12);
+                    p.health = Math.max(0, p.health - hours * 6);
                     if (p.health <= 0) {
                         p.dead = true;
                         p.deathReason = '离线过久未照料生病离世';
@@ -3538,6 +3538,7 @@ export class Main extends Component {
         }
         this.dailyScroll = null;
         this.dailyRows.clear();
+        this.resetYardGestureState();
         this.closeDialog();
         if (page === 'pet' && this.page === 'pet' && this.sheet?.name === '宠物状态' && isValid(this.sheet, true)) {
             this.petSelected = true;
@@ -9221,27 +9222,27 @@ export class Main extends Component {
         const outfitAdvBonus = this.data.pets.filter(p => !p.dead && !p.lost).reduce((acc, p) => acc + (PET_OUTFITS.find(o => o.id === p.outfit)?.adventureBonus || 0) + (PET_COATS.find(co => co.id === p.coat)?.adventureBonus || 0), 0);
         const baseCoins = Math.round(preview.coins * (1 + Math.min(0.8, outfitAdvBonus)));
         const baseGems = Math.round(preview.gems * (1 + Math.min(0.5, outfitAdvBonus * 0.5)));
-        // 弹出「普通领取」vs「看广告 3 倍暴击」高转化选择弹窗
+        // 弹出「普通领取」vs「看广告 2 倍暴击」高转化选择弹窗
         this.showDialog(
             '开启挂机宝箱',
-            `已累计挂机 ${preview.minutes} 分钟！\n普通领取：金币 +${baseCoins}、钻石 +${baseGems}\n看广告 3 倍暴击：金币 +${baseCoins * 3}、钻石 +${baseGems * 3}！`,
+            `已累计挂机 ${preview.minutes} 分钟！\n普通领取：金币 +${baseCoins}、钻石 +${baseGems}\n看广告 2 倍领取：金币 +${baseCoins * 2}、钻石 +${baseGems * 2}！`,
             [
-                { title: '看广告3倍领', run: () => this.watchAdventureChest3xAd() },
+                { title: '看广告2倍领', run: () => this.watchAdventureChest2xAd() },
                 { title: '普通领取', run: () => { this.closeDialog(); this.executeAdventureChestClaim(1); } },
             ],
         );
         return true;
     }
 
-    public watchAdventureChest3xAd() {
+    public watchAdventureChest2xAd() {
         if (this.rewardedVideoPending) { this.toast('广告播放中，请勿重复请求'); return; }
         this.requestRewardedAd(() => {
             this.closeDialog();
-            this.executeAdventureChestClaim(3);
+            this.executeAdventureChestClaim(2);
         }, '广告未完整观看，仍可普通领取宝箱');
     }
 
-    private executeAdventureChestClaim(mult: 1 | 3): boolean {
+    private executeAdventureChestClaim(mult: 1 | 2): boolean {
         const start = this.data.adventureIdleStart || Date.now();
         const aliveCount = this.data.pets.filter(p => !p.dead && !p.lost).length;
         const preview = calcIdleRewardPreview(Date.now() - start, aliveCount);
@@ -9269,8 +9270,8 @@ export class Main extends Component {
             petId: this.data.pets[0]?.id ?? 0,
             petName: '冒险小队',
             type: 'chest',
-            title: mult === 3 ? '3倍暴击挂机宝箱' : '开启挂机宝箱',
-            text: `开启了累计 ${preview.minutes} 分钟的冒险宝箱${mult === 3 ? '（3倍暴击）' : ''}：金币 +${finalCoins}、钻石 +${finalGems}${itemSummary ? '，带回 ' + itemSummary : ''}！`,
+            title: mult === 2 ? '2倍暴击挂机宝箱' : '开启挂机宝箱',
+            text: `开启了累计 ${preview.minutes} 分钟的冒险宝箱${mult === 2 ? '（2倍奖励）' : ''}：金币 +${finalCoins}、钻石 +${finalGems}${itemSummary ? '，带回 ' + itemSummary : ''}！`,
             itemId: firstItem?.id,
             itemCount: firstItem?.count,
             coins: finalCoins,
@@ -9283,9 +9284,9 @@ export class Main extends Component {
         if (finalGems > 0) grantRewards.push({ kind: 'gems', amount: finalGems });
         bonusItems.forEach(bi => grantRewards.push({ kind: 'item', itemId: bi.id, amount: bi.count }));
         this.playChestOpenEffect();
-        const dialogTitle = `累计挂机 ${preview.minutes} 分钟 · ${mult === 3 ? '3倍暴击大丰收！' : '满载而归！'}`;
+        const dialogTitle = `累计挂机 ${preview.minutes} 分钟 · ${mult === 2 ? '2倍暴击大丰收！' : '满载而归！'}`;
         this.scheduleOnce(() => {
-            if (isValid(this, true)) this.showRewardGrantDialog(mult === 3 ? '3倍暴击宝箱已开启！' : '冒险宝箱已开启！', grantRewards, dialogTitle, '太棒了');
+            if (isValid(this, true)) this.showRewardGrantDialog(mult === 2 ? '2倍宝箱已开启！' : '冒险宝箱已开启！', grantRewards, dialogTitle, '太棒了');
         }, 1.35);
         return true;
     }
@@ -10664,12 +10665,26 @@ export class Main extends Component {
         }
     }
 
+    private resetYardGestureState() {
+        this.yardTouches.clear();
+        this.yardDragMoved = false;
+        this.yardDragStartPos = null;
+        this.yardDragLastPos = null;
+        this.yardPinchStartDist = 0;
+        this.draggingFurnitureUid = null;
+    }
+
     private onWorldTouchStart(event: EventTouch) {
         if (this.dialog || this.gmPanel) return;
         const location = event.getLocation();
         if (this.isTouchOnUI(location)) return;
         const id = typeof event.getID === 'function' ? event.getID() : 0;
         if (this.isYardCameraPage()) {
+            const allTouches = typeof event.getAllTouches === 'function' ? event.getAllTouches() : [];
+            if (allTouches.length <= 1) {
+                this.yardTouches.clear();
+                this.yardPinchStartDist = 0;
+            }
             this.yardTouches.set(id, location.clone());
             if (this.yardTouches.size === 2) {
                 const pts = Array.from(this.yardTouches.values());
