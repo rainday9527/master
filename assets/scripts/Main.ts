@@ -187,6 +187,7 @@ interface BroomSweep {
     sparkles: { node: Node; vx: number; vy: number; op: UIOpacity }[];
     age: number;
     duration: number;
+    mode?: 'broom' | 'shovel' | 'net';
 }
 const BREEDS = PET_BREEDS;
 const C = { cream: '#FFF9ED', ink: '#573D2D', green: '#679B7C', pale: '#E5EFDF', coral: '#A65D45', muted: '#795F48', white: '#FFFFFF' };
@@ -265,6 +266,13 @@ export class Main extends Component {
     private yardBonusCombo = 0;
     private yardBonusComboUntil = 0;
     private nextYardBonusAt = 0;
+    private sunLight: DirectionalLight | null = null;
+    private dayNightClock = 0;       // 0..180s 白天, 180..300s 夜晚 (总周期 300s)
+    private isNight = false;
+    private nightBlend = 0;          // 0=白天, 1=夜晚（平滑过渡）
+    private dayNightBadge: Node | null = null;
+    private nightShieldUntil = 0;
+    private thiefTriggeredThisNight = false;
     private allDeadPrompted = false;
     private socialBubbles: SocialBubble[] = [];
     private fightClouds: Array<{ node: Node; a: Actor; b: Actor; x: number; z: number; age: number; duration: number; puffs: Node[]; sparks: Node[] }> = [];
@@ -940,6 +948,7 @@ export class Main extends Component {
             this.applyYardLod();
         }
         this.refreshYardZoomHud();
+        this.refreshDayNightBadge();
     }
 
     private applyYardLod() {
@@ -998,6 +1007,7 @@ export class Main extends Component {
         sun.setRotationFromEuler(-55, -35, 0);
         const light = sun.addComponent(DirectionalLight);
         light.color = this.color('#FFF2DB'); light.illuminance = 42000;
+        this.sunLight = light;
         const ambient = this.node.scene.globals.ambient;
         ambient.skyColor = new Vec4(0.78, 0.85, 0.96, 1);
         ambient.groundAlbedo = new Vec4(0.48, 0.56, 0.38, 1);
@@ -10548,7 +10558,7 @@ export class Main extends Component {
     private yardPoopLayoutKey = '';
 
     private yardUIRects() {
-        const nodes = [this.top, this.bottom, this.sheet, this.yardZoomHud, this.debuffBanner, this.goalBanner,
+        const nodes = [this.top, this.bottom, this.sheet, this.yardZoomHud, this.debuffBanner, this.goalBanner, this.dayNightBadge,
             ...['庭院布置入口', '每日签到入口', '游戏设置入口', '每日任务入口', '冒险日记入口', '后院纪念角入口', 'GM调试入口'].map(name => this.ui.getChildByName(name))];
         return nodes.filter((n): n is Node => !!n && isValid(n, true) && n.activeInHierarchy).map(n => {
             const r = n.getComponent(UITransform)!.getBoundingBoxToWorld();
@@ -11065,7 +11075,49 @@ export class Main extends Component {
             const spd = 75 + (i % 3) * 28;
             sparkles.push({ node: sn, vx: Math.cos(ang) * spd * (i % 2 ? 1 : -1), vy: Math.sin(ang) * spd + 25, op: sop });
         }
-        this.brooms.push({ node: root, broom, op, sparkles, age: 0, duration: 0.82 });
+        this.brooms.push({ node: root, broom, op, sparkles, age: 0, duration: 0.82, mode: 'broom' });
+    }
+
+    private playToolFx(mode: 'shovel' | 'net', worldPos: Vec3) {
+        if (!isValid(this.ui, true) || !this.worldCamera || !this.uiCamera) return;
+        if (!this.bubbleLayer || !isValid(this.bubbleLayer, true)) {
+            this.bubbleLayer = this.uiNode(this.ui, '伙伴相遇气泡层', 0, 0, this.width, this.height);
+            this.bubbleLayer.setSiblingIndex(0);
+        }
+        const screen = this.worldCamera.worldToScreen(worldPos, new Vec3());
+        const uiWorld = this.uiCamera.screenToWorld(screen, new Vec3());
+        const local = this.bubbleLayer.getComponent(UITransform)!.convertToNodeSpaceAR(uiWorld);
+        const root = this.uiNode(this.bubbleLayer, mode === 'shovel' ? '铲子挖宝特效' : '捕蝶网特效', local.x, local.y, 180, 180);
+        const op = root.addComponent(UIOpacity);
+        op.opacity = 255;
+
+        const tool = this.uiNode(root, mode === 'shovel' ? '铲子图' : '捕蝶网图', 24, 38, 126, 126);
+        const sp = tool.addComponent(Sprite); sp.sizeMode = Sprite.SizeMode.CUSTOM;
+        const artKey = mode === 'shovel' ? 'art/yard/shovel/spriteFrame' : 'art/yard/butterfly-net/spriteFrame';
+        resources.load(artKey, SpriteFrame, (err, frame) => {
+            if (!err && frame && isValid(sp, true)) sp.spriteFrame = frame;
+        });
+
+        // 8 颗飞溅粒子：铲子溅出泥土块+金星，捕蝶网溅出金色星芒+柔光圈
+        const sparkles: BroomSweep['sparkles'] = [];
+        for (let i = 0; i < 8; i++) {
+            const sn = this.uiNode(root, '工具粒子-' + i, (i - 3.5) * 9, 0, 26, 26);
+            const g = sn.addComponent(Graphics);
+            const isStar = mode === 'net' ? (i % 3 !== 0) : (i % 2 === 0);
+            if (isStar) {
+                g.fillColor = this.color(i % 2 === 0 ? '#FFE25C' : '#FFF7C2');
+                g.moveTo(0, 11); g.lineTo(3.2, 3.2); g.lineTo(11, 0); g.lineTo(3.2, -3.2);
+                g.lineTo(0, -11); g.lineTo(-3.2, -3.2); g.lineTo(-11, 0); g.lineTo(-3.2, 3.2); g.close(); g.fill();
+            } else {
+                g.fillColor = this.color(mode === 'shovel' ? '#9B663B' : '#FFF4C8');
+                g.circle(0, 0, mode === 'shovel' ? 7 : 6); g.fill();
+            }
+            const sop = sn.addComponent(UIOpacity);
+            const ang = (Math.PI * 0.12) + (i / 7) * (Math.PI * 0.76);
+            const spd = 85 + (i % 3) * 32;
+            sparkles.push({ node: sn, vx: Math.cos(ang) * spd * (i % 2 ? 1 : -1), vy: Math.sin(ang) * spd + 35, op: sop });
+        }
+        this.brooms.push({ node: root, broom: tool, op, sparkles, age: 0, duration: 0.78, mode });
     }
 
     private updateBrooms(dt: number) {
@@ -11078,15 +11130,27 @@ export class Main extends Component {
                 return false;
             }
             const t = b.age / b.duration;
-            // 来回两下轻快清扫摆动（左右位移 + 倾斜扫动）
-            const sweep = Math.sin(t * Math.PI * 4);
-            b.broom.setPosition(18 + sweep * 34, 34 + Math.abs(sweep) * 10, 0);
-            b.broom.setRotationFromEuler(0, 0, -14 + sweep * 26);
-            b.op.opacity = Math.round((t < 0.15 ? t / 0.15 : t > 0.72 ? (1 - t) / 0.28 : 1) * 255);
+            if (b.mode === 'shovel') {
+                // 铲子下插掘土 → 向上扬起抛土
+                const dig = t < 0.45 ? Math.sin((t / 0.45) * Math.PI * 0.5) : 1 - ((t - 0.45) / 0.55) * 0.65;
+                b.broom.setPosition(28 - dig * 26, 48 - dig * 36 + (t > 0.45 ? (t - 0.45) * 58 : 0), 0);
+                b.broom.setRotationFromEuler(0, 0, 18 - dig * 52 + (t > 0.45 ? (t - 0.45) * 65 : 0));
+            } else if (b.mode === 'net') {
+                // 捕蝶网从右上划弧挥网兜住
+                const arc = Math.sin(t * Math.PI);
+                b.broom.setPosition(44 - t * 68, 42 - arc * 32, 0);
+                b.broom.setRotationFromEuler(0, 0, 32 - t * 88);
+            } else {
+                // 扫把来回两下轻快清扫摆动
+                const sweep = Math.sin(t * Math.PI * 4);
+                b.broom.setPosition(18 + sweep * 34, 34 + Math.abs(sweep) * 10, 0);
+                b.broom.setRotationFromEuler(0, 0, -14 + sweep * 26);
+            }
+            b.op.opacity = Math.round((t < 0.14 ? t / 0.14 : t > 0.72 ? (1 - t) / 0.28 : 1) * 255);
             b.sparkles.forEach(s => {
                 const pos = s.node.position;
                 s.node.setPosition(pos.x + s.vx * dt, pos.y + s.vy * dt, 0);
-                s.vy -= 140 * dt;
+                s.vy -= 155 * dt;
                 const sc = 0.75 + Math.sin(t * Math.PI) * 0.45;
                 s.node.setScale(sc, sc, 1);
                 s.op.opacity = Math.round((1 - t) * 245);
@@ -11949,6 +12013,13 @@ export class Main extends Component {
         const idx = this.yardBonuses.findIndex(b => b.id === id);
         if (idx === -1) return false;
         const b = this.yardBonuses.splice(idx, 1)[0];
+        // 播放专属交互工具特效：捕蝶网挥网 / 铲子挖宝！
+        const fxPos = new Vec3(
+            isValid(b.node, true) ? b.node.position.x : b.x,
+            b.kind === 'butterfly' ? 0.65 : 0.20,
+            isValid(b.node, true) ? b.node.position.z : b.z,
+        );
+        this.playToolFx(b.kind === 'butterfly' ? 'net' : 'shovel', fxPos);
         if (isValid(b.node, true)) { b.node.active = false; b.node.destroy(); }
         const now = Date.now();
         this.yardBonusCombo = now <= this.yardBonusComboUntil ? Math.min(3, this.yardBonusCombo + 1) : 1;
@@ -11989,13 +12060,19 @@ export class Main extends Component {
             if (!show) return true;
             b.phase += dt;
             if (b.kind === 'butterfly') {
-                const bx = b.x + Math.sin(b.phase * 1.4) * 0.55;
-                const bz = b.z + Math.cos(b.phase * 1.1) * 0.45;
-                const by = Math.sin(b.phase * 4.2) * 0.14;
+                // 自然 8 字形花间飞舞：按真实瞬时速度朝向飞行，配合优雅振翅，不再原地转圈！
+                const t = b.phase;
+                const bx = b.x + Math.sin(t * 0.95) * 0.95;
+                const bz = b.z + Math.sin(t * 1.90) * 0.44;
+                const by = 0.56 + Math.sin(t * 5.2) * 0.11;
+                const vx = Math.cos(t * 0.95) * 0.95 * 0.95;
+                const vz = Math.cos(t * 1.90) * 0.44 * 1.90;
+                const yaw = Math.atan2(vx, vz) * 180 / Math.PI;
+                const bank = Math.max(-18, Math.min(18, -vx * 14));
                 b.node.setPosition(bx, by, bz);
-                b.node.setRotationFromEuler(0, (b.phase * 75) % 360, 0);
+                b.node.setRotationFromEuler(8, yaw, bank);
                 if (b.wings) {
-                    const flap = Math.sin(b.phase * 18) * 32;
+                    const flap = Math.sin(t * 16.5) * 42;
                     b.wings[0].setRotationFromEuler(0, 0, flap);
                     b.wings[1].setRotationFromEuler(0, 0, -flap);
                 }
@@ -12008,8 +12085,169 @@ export class Main extends Component {
         });
     }
 
+    /** 昼夜交替系统（3 分钟白天 ☀️ ↔ 2 分钟夜晚 🌙）+ 深夜偷猫偷狗贼危机事件 */
+    public setNightMode(night: boolean) {
+        this.isNight = night;
+        this.dayNightClock = night ? 185 : 10;
+        this.nightBlend = night ? 1 : 0;
+        if (!night) this.thiefTriggeredThisNight = false;
+        this.applyDayNightVisuals();
+    }
+
+    private applyDayNightVisuals() {
+        const yardActive = this.isYardCameraPage();
+        const b = yardActive ? this.nightBlend : 0;
+        if (this.backgroundSprite && isValid(this.backgroundSprite.node, true)) {
+            const r = Math.round(255 - b * 148);
+            const g = Math.round(255 - b * 132);
+            const bl = Math.round(255 - b * 76);
+            this.backgroundSprite.color = new Color(r, g, bl, 255);
+        }
+        if (this.sunLight && isValid(this.sunLight, true)) {
+            this.sunLight.illuminance = 42000 - b * 22000;
+            this.sunLight.color = new Color(
+                Math.round(255 - b * 70),
+                Math.round(242 - b * 34),
+                Math.round(219 + b * 36),
+                255,
+            );
+        }
+        this.refreshDayNightBadge();
+    }
+
+    private refreshDayNightBadge() {
+        if (!this.ui || !isValid(this.ui, true)) return;
+        const show = this.isYardCameraPage() && !this.dialog && !this.gmPanel;
+        if (!show) {
+            if (this.dayNightBadge && isValid(this.dayNightBadge, true)) this.dayNightBadge.active = false;
+            return;
+        }
+        if (!this.dayNightBadge || !isValid(this.dayNightBadge, true)) {
+            const pill = this.uiNode(this.ui, '昼夜状态牌', 0, 0, 152, 46);
+            this.dayNightBadge = pill;
+            const g = pill.addComponent(Graphics);
+            g.fillColor = new Color(46, 52, 86, 200);
+            g.roundRect(-76, -23, 152, 46, 23); g.fill();
+            g.lineWidth = 2.5; g.strokeColor = new Color(255, 230, 168, 220);
+            g.roundRect(-76, -23, 152, 46, 23); g.stroke();
+            const lbl = this.text(pill, '☀ 白天', 0, 0, 140, 32, 20, '#FFF8DF');
+            lbl.isBold = true; lbl.node.name = '昼夜文字';
+            this.intercept(pill);
+        }
+        this.dayNightBadge.active = true;
+        const shielded = this.isNight && Date.now() < this.nightShieldUntil;
+        const lbl = this.dayNightBadge.getChildByName('昼夜文字')?.getComponent(Label);
+        if (lbl) lbl.string = this.isNight ? (shielded ? '🌙 护院中' : '🌙 夜晚') : '☀ 白天';
+        const bounds = this.chromeBounds();
+        const bottomOffset = this.page === 'pet' ? 680 : this.page === 'layout' ? 405 : 225;
+        this.dayNightBadge.setPosition(bounds.left + 98, bounds.bottom + bottomOffset, 0);
+    }
+
+    private updateDayNight(dt: number) {
+        if (!this.isYardCameraPage()) {
+            if (this.nightBlend > 0.001) { this.applyDayNightVisuals(); }
+            return;
+        }
+        this.dayNightClock = (this.dayNightClock + dt) % 300;
+        const nextNight = this.dayNightClock >= 180;
+        if (nextNight !== this.isNight) {
+            this.isNight = nextNight;
+            if (this.isNight) {
+                this.thiefTriggeredThisNight = false;
+                if (this.page === 'home') this.toast('🌙 夜幕降临，小心深夜偷猫偷狗贼出没！');
+            } else {
+                if (this.page === 'home') this.toast('☀ 天亮啦，庭院又迎来了温暖阳光！');
+            }
+        }
+        const target = this.isNight ? 1 : 0;
+        if (Math.abs(this.nightBlend - target) > 0.002) {
+            this.nightBlend += Math.sign(target - this.nightBlend) * Math.min(Math.abs(target - this.nightBlend), dt * 0.25);
+            this.applyDayNightVisuals();
+        } else if (this.dayNightBadge && !this.dayNightBadge.active && !this.dialog) {
+            this.refreshDayNightBadge();
+        }
+        // 夜晚进行约 35 秒后触发一次「深夜偷猫偷狗贼」危机事件
+        if (this.isNight && !this.thiefTriggeredThisNight && this.dayNightClock >= 215 && this.page === 'home' && !this.dialog && Date.now() >= this.nightShieldUntil) {
+            this.thiefTriggeredThisNight = true;
+            this.triggerNightThiefEvent();
+        }
+    }
+
+    public triggerNightThiefEvent(preferredPetId?: number) {
+        const candidates = this.data.pets.filter(p => !p.dead && !p.lost && !p.adventuring);
+        if (!candidates.length) return false;
+        const target = (typeof preferredPetId === 'number' ? candidates.find(p => p.id === preferredPetId) : null)
+            || candidates[Math.floor(Math.random() * candidates.length)];
+        const name = this.petDisplayName(target.id);
+        const kind = BREEDS[target.id]?.kind === 'dog' ? '狗' : '猫';
+        SoundManager.playSfx('sick');
+        this.showDialog(
+            '🚨 深夜偷宠警报！',
+            `夜深了！一名偷${kind}贼潜入庭院，盯上了「${name}」！\n若不及时驱赶，「${name}」极有可能被抓走离世！\n• 看广告请保安：免费驱赶 + 赏 80 金币 + 整晚护院免疫！\n• 花 80 金币放烟花：立刻吓跑小偷！`,
+            [
+                { title: '看广告请保安', run: () => this.watchNightGuardAd(target.id) },
+                { title: '烟花驱赶', cost: { currency: 'coins', amount: 80 }, run: () => this.scareNightThiefWithCoins(target.id) },
+            ],
+        );
+        // 若玩家直接点右上角 × 关闭放任不管，触发偷宠后果（55% 被抓走离世 / 45% 逃脱重伤）
+        const closeBtn = this.dialog?.getChildByName('通用弹窗面板')?.getChildByName('商店素材-close');
+        if (closeBtn) {
+            closeBtn.off(Node.EventType.TOUCH_END);
+            this.shopButton(closeBtn, () => this.resolveNightThiefIgnore(target.id));
+        }
+        return true;
+    }
+
+    public watchNightGuardAd(petId: number) {
+        if (this.rewardedVideoPending) { this.toast('广告播放中，请勿重复请求'); return; }
+        this.requestRewardedAd(() => {
+            const c = this.dailyCandidate();
+            c.coins = Math.min(100000000, c.coins + 80);
+            if (!this.commitShop(c)) return;
+            this.nightShieldUntil = Date.now() + 180000;
+            this.closeDialog();
+            this.renderHeader();
+            this.refreshDayNightBadge();
+            SoundManager.playSfx('happy');
+            this.toast(`🛡 保安立刻赶跑了偷宠贼！护住了「${this.petDisplayName(petId)}」（+80金币，整晚护院生效）`);
+        }, '广告未完整观看，小偷还在庭院外徘徊！');
+    }
+
+    private scareNightThiefWithCoins(petId: number) {
+        if (this.data.coins < 80) { this.toast('金币不足 80，可点击「看广告请保安」免费驱赶！'); return; }
+        const c = this.dailyCandidate();
+        c.coins -= 80;
+        const t = c.pets.find(p => p.id === petId);
+        if (t && !t.dead) t.joy = Math.min(100, t.joy + 15);
+        if (!this.commitShop(c)) return;
+        this.closeDialog();
+        this.renderHeader();
+        SoundManager.playSfx('happy');
+        this.toast(`🎆 烟花吓跑了偷宠贼！「${this.petDisplayName(petId)}」平安无事！`);
+    }
+
+    public resolveNightThiefIgnore(petId: number, forceDeath = false) {
+        this.closeDialog();
+        const pet = this.data.pets.find(p => p.id === petId);
+        if (!pet || pet.dead || pet.lost) return;
+        if (forceDeath || Math.random() < 0.55) {
+            this.triggerPetDeath(pet, '深夜遭遇偷猫偷狗贼');
+        } else {
+            pet.health = Math.max(12, pet.health - 35);
+            pet.joy = Math.max(5, pet.joy - 25);
+            pet.injured = true;
+            this.dirty = true;
+            this.persist();
+            void this.refreshPetAppearance(pet.id);
+            SoundManager.playSfx('sick');
+            this.toast(`「${this.petDisplayName(pet.id)}」拼命挣脱了偷宠贼，但受了重伤，快给它治疗！`);
+        }
+    }
+
     update(dt: number) {
-        this.updateYardBonuses(Math.max(0, Math.min(dt, 0.1)));
+        const clampedDt = Math.max(0, Math.min(dt, 0.1));
+        this.updateYardBonuses(clampedDt);
+        this.updateDayNight(clampedDt);
         const delta = Math.max(0, Math.min(dt, 0.1));
         const steps = Math.max(1, Math.ceil(delta / (1 / 60))), step = delta / steps;
         const expiredActors: Actor[] = [];
