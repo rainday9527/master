@@ -6,6 +6,7 @@ import { ITEM_CATALOG, ItemDefinition, ItemCategory, PetStat, ShopSlot, findItem
 import {
     DAILY_TASKS, DAILY_PACK, DailyState, DailyTaskId, newDaily, restoreDaily, advanceDaily, recordDaily,
     ACHIEVEMENTS, AchievementId, AchievementState, newAchievements, restoreAchievements, recordAchievement, achievementTierInfo,
+    MAX_PLAYER_LEVEL, MAX_PLAYER_XP, calcPlayerLevelInfo, levelMilestoneReward, playerLevelTitle,
     SignInState, newSignIn, restoreSignIn, signInViewInfo,
 } from './DailyTasks';
 
@@ -745,6 +746,7 @@ export class Main extends Component {
             s.shop = this.advanceShop(s.shop, Date.now());
             s.daily = restoreDaily(s.daily, s.shop.day, Object.prototype.hasOwnProperty.call(s, 'daily'));
             s.achievements = restoreAchievements((s as any).achievements);
+            s.achievements.counts.level = Math.max(s.achievements.counts.level || 0, calcPlayerLevelInfo(s.xp || 0).level);
             s.signIn = restoreSignIn((s as any).signIn, s.shop.day);
             const rawSet = (s as any).settings;
             const highFps = rawSet && typeof rawSet.highFps === 'boolean' ? rawSet.highFps : true;
@@ -3340,9 +3342,10 @@ export class Main extends Component {
     private renderHeader() {
         if (this.header && isValid(this.header.profile, true)) {
             const h = this.header;
-            h.level.string = 'Lv.' + (Math.floor(this.data.xp / 100) + 1);
-            h.xp.string = this.data.xp % 100 + ' / 100';
-            h.fill.fillRange = this.data.xp % 100 / 100;
+            const lvInfo = calcPlayerLevelInfo(this.data.xp);
+            h.level.string = lvInfo.maxed ? 'Lv.' + lvInfo.level + ' MAX' : 'Lv.' + lvInfo.level;
+            h.xp.string = lvInfo.maxed ? 'MAX' : `${lvInfo.currentXp} / ${lvInfo.needXp}`;
+            h.fill.fillRange = lvInfo.progress;
             h.gems.string = String(this.data.gems);
             h.coins.string = String(this.data.coins);
             if (h.avatar !== this.data.avatar) {
@@ -3355,14 +3358,14 @@ export class Main extends Component {
         }
         this.top.getComponent(UITransform)!.setContentSize(1024, 228);
         if (!this.top.getComponent(BlockInputEvents)) this.intercept(this.top);
-        const level = Math.floor(this.data.xp / 100) + 1, progress = this.data.xp % 100;
+        const lvInfo = calcPlayerLevelInfo(this.data.xp);
         const profile = this.uiNode(this.top, '头像等级经验', -276, 17, 470, 150);
         // profile.png 圆形透明窗口为 112.2×115.3（中心 x=-161.2），头像设为 126 严丝合缝铺满无缺口。
         this.petAvatar(profile, this.data.avatar, -161, 0, 126);
         this.headerArt(profile, 'profile');
         this.intercept(profile);
         profile.on(Node.EventType.TOUCH_END, () => this.showAvatarDialog(), this);
-        const levelLabel = this.headerText(profile, 'Lv.' + level, -45, 25, 100, 36, 27);
+        const levelLabel = this.headerText(profile, lvInfo.maxed ? 'Lv.' + lvInfo.level + ' MAX' : 'Lv.' + lvInfo.level, -32, 25, 136, 36, 26);
         const track = this.uiNode(profile, '独立经验槽', 65, -17, 290, 50);
         this.headerArt(track, 'xp-track');
         // Both sprites share the exact canvas; xp-fit alpha is the trough's inner contour.
@@ -3373,9 +3376,9 @@ export class Main extends Component {
             // FILLED UV updates require a valid frame in Creator 3.8.8.
             fill.spriteFrame = frame;
             fill.type = Sprite.Type.FILLED; fill.fillType = Sprite.FillType.HORIZONTAL;
-            fill.fillStart = 0; fill.fillRange = this.data.xp % 100 / 100;
+            fill.fillStart = 0; fill.fillRange = calcPlayerLevelInfo(this.data.xp).progress;
         });
-        const xpLabel = this.headerText(profile, progress + ' / 100', 65, -17, 262, 28, 18);
+        const xpLabel = this.headerText(profile, lvInfo.maxed ? 'MAX' : `${lvInfo.currentXp} / ${lvInfo.needXp}`, 65, -17, 262, 28, 18);
         xpLabel.color = this.color('#FFF8DF'); xpLabel.outlineColor = this.color('#704121'); xpLabel.outlineWidth = 2;
         // Align to the rectangular info plate, not the taller circular avatar rim.
         // Native 1x transforms avoid nested fractional scaling of icons and text.
@@ -3905,13 +3908,24 @@ export class Main extends Component {
         const outfitXp = PET_OUTFITS.find(o => o.id === p.outfit)?.xpBonus || 0;
         const coatXp = PET_COATS.find(co => co.id === p.coat)?.xpBonus || 0;
         const xpGain = Math.round(15 * (1 + starXpBonus(p.star) + traitXpBonus + outfitXp + coatXp));
-        const xp = Math.min(100000000, this.data.xp + xpGain);
-        const levels = Math.floor(xp / 100) - Math.floor(this.data.xp / 100);
+        const oldLv = calcPlayerLevelInfo(this.data.xp).level;
+        const xp = Math.min(MAX_PLAYER_XP, this.data.xp + xpGain);
+        const newLv = calcPlayerLevelInfo(xp).level;
+        const levels = Math.max(0, newLv - oldLv);
+        let lvCoins = 0, lvGems = 0, milestoneLv = 0;
+        for (let lv = oldLv + 1; lv <= newLv; lv++) {
+            const rw = levelMilestoneReward(lv);
+            if (rw.isMilestone) milestoneLv = lv;
+            else { lvCoins += rw.coins; lvGems += rw.gems; }
+        }
         const candidate: Save = { ...this.dailyCandidate(), xp,
-            coins: Math.min(100000000, this.data.coins + levels * 60),
-            gems: Math.min(100000000, this.data.gems + levels * 12),
+            coins: Math.min(100000000, this.data.coins + lvCoins),
+            gems: Math.min(100000000, this.data.gems + lvGems),
             pets: this.data.pets.map(pet => pet.id === p.id ? nextPet : pet),
             itemInventory: { ...this.data.itemInventory } };
+        if (candidate.achievements && newLv > (candidate.achievements.counts.level || 0)) {
+            candidate.achievements.counts.level = newLv;
+        }
         if (legacy && legacy !== 'rest' && legacy !== 'medicine') candidate[legacy]--;
         else if (item) candidate.itemInventory[item.id] = count - 1;
         const category = legacy === 'rest' ? 'rest' : item?.category;
@@ -3941,13 +3955,67 @@ export class Main extends Component {
             else if (category === 'soap') SoundManager.playSfx('bath');
             else if (category === 'rest') SoundManager.playSfx('sleep');
             else if (category === 'toy') SoundManager.playSfx(BREEDS[p.id].kind === 'cat' ? 'cat_meow' : 'dog_bark');
-            this.toast((item ? '使用「' + item.name + '」' : '休息完成') + '，经验 +' + xpGain + (levels > 0 ? '，升级啦！' : ''));
+            this.toast((item ? '使用「' + item.name + '」' : '休息完成') + '，经验 +' + xpGain + (levels > 0 ? `，升至 Lv.${newLv}！` : ''));
+        }
+        if (milestoneLv > 0 && !this.dialog) {
+            this.showLevelMilestoneDialog(milestoneLv);
         }
     }
     private gainXP(amount: number) {
-        const old = Math.floor(this.data.xp / 100); this.data.xp = Math.min(100000000, this.data.xp + amount);
-        const gained = Math.floor(this.data.xp / 100) - old;
-        if (gained > 0) { this.data.gems = Math.min(100000000, this.data.gems + gained * 12); this.data.coins = Math.min(100000000, this.data.coins + gained * 60); }
+        const oldLv = calcPlayerLevelInfo(this.data.xp).level;
+        this.data.xp = Math.min(MAX_PLAYER_XP, this.data.xp + amount);
+        const newLv = calcPlayerLevelInfo(this.data.xp).level;
+        if (this.data.achievements && newLv > (this.data.achievements.counts.level || 0)) {
+            this.data.achievements.counts.level = newLv;
+        }
+        let milestoneLv = 0;
+        for (let lv = oldLv + 1; lv <= newLv; lv++) {
+            const rw = levelMilestoneReward(lv);
+            if (rw.isMilestone) milestoneLv = lv;
+            else {
+                this.data.gems = Math.min(100000000, this.data.gems + rw.gems);
+                this.data.coins = Math.min(100000000, this.data.coins + rw.coins);
+            }
+        }
+        if (milestoneLv > 0 && !this.dialog && this.ui && isValid(this.ui, true)) {
+            this.showLevelMilestoneDialog(milestoneLv);
+        }
+    }
+
+    public showLevelMilestoneDialog(level: number) {
+        const rw = levelMilestoneReward(level);
+        const titleName = playerLevelTitle(level);
+        const grant = (mult: 1 | 3) => {
+            const c = this.dailyCandidate();
+            const addCoins = rw.coins * mult;
+            const addGems = rw.gems * mult;
+            c.coins = Math.min(100000000, c.coins + addCoins);
+            c.gems = Math.min(100000000, c.gems + addGems);
+            if (!this.commitShop(c)) return;
+            this.closeDialog();
+            this.renderHeader();
+            SoundManager.playSfx('happy');
+            this.showRewardToast([{ kind: 'coins', amount: addCoins }, { kind: 'gems', amount: addGems }], mult === 3 ? `Lv.${level} 3倍礼` : `Lv.${level} 升级礼`);
+        };
+        this.showDialog(
+            `🎉 达成 Lv.${level} 里程碑！`,
+            `恭喜晋升【${titleName}】（最高 Lv.${MAX_PLAYER_LEVEL}）！\n里程碑礼包：🪙 ${rw.coins} 金币 + 💎 ${rw.gems} 钻石\n看广告可立享 3 倍暴击：🪙 ${rw.coins * 3} + 💎 ${rw.gems * 3}！`,
+            [
+                {
+                    title: '看广告 3 倍领',
+                    run: () => {
+                        if (this.rewardedVideoPending) { this.toast('广告播放中，请勿重复请求'); return; }
+                        this.requestRewardedAd(() => grant(3), '广告未完整观看，可重试或直接领取基础奖励');
+                    },
+                },
+                { title: '直接领取', run: () => grant(1) },
+            ],
+        );
+        const closeBtn = this.dialog?.getChildByName('通用弹窗面板')?.getChildByName('商店素材-close');
+        if (closeBtn) {
+            closeBtn.off(Node.EventType.TOUCH_END);
+            this.shopButton(closeBtn, () => grant(1));
+        }
     }
     private recruitArt(parent: Node, key: string, x: number, y: number, w: number, h: number) {
         const node = this.uiNode(parent, '招募素材-' + key, x, y, w, h);
@@ -4094,17 +4162,64 @@ export class Main extends Component {
         }, '广告未完整观看，未触发免费招募');
     }
 
-    private showRecruitResultDialog(mode: 'single' | 'ten' | 'reward', ids: number[], newIds: Set<number>, claimedMilestone = 0) {
+    public watchRecruitRerollAd() {
+        if (this.rewardedVideoPending) { this.toast('广告播放中，请勿重复请求'); return; }
+        this.requestRewardedAd(() => {
+            const now = Date.now();
+            const srPlusPool = BREEDS.map((_, i) => i).filter(i => BREEDS[i].rarity !== 'R');
+            const pool = srPlusPool.length ? srPlusPool : BREEDS.map((_, i) => i);
+            const ids = drawRecruit(pool, 1);
+            const recruit = grantRecruit(this.data.recruit, ids, this.data.recruit.total + 1, this.data.recruit.claimed, 'single', now);
+            if (!recruit) return;
+            const pets = this.data.pets.map(p => ({ ...p }));
+            const added: Pet[] = [];
+            const toSpawn: Pet[] = [];
+            ids.forEach(id => {
+                const idx = pets.findIndex(p => p.id === id);
+                if (idx === -1) {
+                    const pet = this.makePet(id);
+                    pets.push(pet); added.push(pet); toSpawn.push(pet);
+                }
+            });
+            const base = this.dailyCandidate(now);
+            const candidate = { ...base, pets, recruit };
+            recordDaily(candidate.daily, 'recruit', 1);
+            recordAchievement(candidate.achievements!, 'recruit', 1);
+            if (!this.commitShop(candidate)) return;
+            toSpawn.forEach(p => {
+                if (!this.actors.some(a => a.pet.id === p.id)) this.spawnPet(p);
+            });
+            if (toSpawn.length > 0) this.allDeadPrompted = false;
+            this.syncActorVisibility();
+            this.refreshMemorialEntry();
+            this.refreshYardDebuffBanner();
+            this.refreshTaskRedDots();
+            this.renderHeader();
+            if (this.page === 'recruit') this.updateRecruit();
+            SoundManager.playSfx('recruit_ssr');
+            if (this.ui && isValid(this.ui, true)) {
+                this.showRecruitResultDialog('single', ids, new Set(added.map(p => p.id)), 0, true);
+            }
+        }, '广告未完整观看，未触发保底 SR+ 重抽');
+    }
+
+    private showRecruitResultDialog(mode: 'single' | 'ten' | 'reward', ids: number[], newIds: Set<number>, claimedMilestone = 0, fromAdReroll = false) {
         if (this.dialog) this.closeDialog();
         const isTen = ids.length > 1;
-        const title = mode === 'reward' ? '累计' + claimedMilestone + '次奖励' : isTen ? '十连招募结果' : '招募成功！';
+        const isSingleR = mode === 'single' && ids.length === 1 && !fromAdReroll && BREEDS[ids[0]]?.rarity === 'R';
+        const title = mode === 'reward' ? '累计' + claimedMilestone + '次奖励' : isTen ? '十连招募结果' : fromAdReroll ? '重抽保底 SR+！' : '招募成功！';
         const actions: [{ title: string; run: () => void }] | [{ title: string; run: () => void }, { title: string; run: () => void }] =
             mode === 'reward'
                 ? [{ title: '开心收下', run: () => this.closeDialog() }]
-                : [
-                    { title: isTen ? '再抽10次' : '再抽1次', run: () => { this.recruitClickTime = 0; this.closeDialog(); this.recruitTransaction(mode); } },
-                    { title: '开心收下', run: () => this.closeDialog() },
-                ];
+                : isSingleR
+                    ? [
+                        { title: '看广告重抽SR+', run: () => { this.closeDialog(); this.watchRecruitRerollAd(); } },
+                        { title: '开心收下', run: () => this.closeDialog() },
+                    ]
+                    : [
+                        { title: isTen ? '再抽10次' : '再抽1次', run: () => { this.recruitClickTime = 0; this.closeDialog(); this.recruitTransaction(mode); } },
+                        { title: '开心收下', run: () => this.closeDialog() },
+                    ];
         this.showDialog(title, '', actions);
         if (!this.dialog) return;
 
@@ -11362,19 +11477,19 @@ export class Main extends Component {
             }
             this.dirty = true; if (this.page === 'pet') this.open('pet');
         }
-        // P1 庭院主动交互彩蛋：每 18~26 秒在草坪随机刷出闪光金蝴蝶或神秘藏宝土堆（最多 2 个），点击爆金币钻石雨！
+        // P1 庭院主动交互彩蛋：进场 5 秒即刷首个金蝴蝶/神秘宝藏，后续每 18~26 秒刷新（最多 2 个），点击爆金币钻石雨！
         if (this.page === 'home' && !this.dialog && this.yardBonuses.length < 2) {
             if (!this.nextYardBonusAt) {
-                this.nextYardBonusAt = nowTick + 10000;
+                this.nextYardBonusAt = nowTick + 5000;
             } else if (nowTick >= this.nextYardBonusAt) {
                 this.nextYardBonusAt = nowTick + 18000 + Math.floor(Math.random() * 8000);
                 this.spawnYardBonus();
             }
         }
-        // 庭院随机流浪访客（每 150~210 秒在主城空闲时触发一次）
+        // 庭院随机流浪访客（首次约 75 秒内到访拉起前 3 分钟钩子，后续每 150~210 秒触发一次）
         if (this.page === 'home' && !this.dialog && !this.pendingVisitors.length) {
             if (!this.nextYardVisitorAt) {
-                this.nextYardVisitorAt = nowTick + 120000 + Math.floor(Math.random() * 60000);
+                this.nextYardVisitorAt = nowTick + 75000;
             } else if (nowTick >= this.nextYardVisitorAt) {
                 this.nextYardVisitorAt = nowTick + 150000 + Math.floor(Math.random() * 60000);
                 this.triggerStrayVisitor('yard');
@@ -12131,6 +12246,7 @@ export class Main extends Component {
         const c = this.dailyCandidate();
         c.coins = Math.min(100000000, c.coins + coins);
         if (critGems > 0) c.gems = Math.min(100000000, c.gems + critGems);
+        recordAchievement(c.achievements!, 'yardBonus');
         if (!this.commitShop(c)) return false;
         SoundManager.playSfx('happy');
         this.renderHeader();
@@ -12563,6 +12679,7 @@ export class Main extends Component {
         this.requestRewardedAd(() => {
             const c = this.dailyCandidate();
             c.coins = Math.min(100000000, c.coins + 80);
+            recordAchievement(c.achievements!, 'nightGuard');
             if (!this.commitShop(c)) return;
             this.nightShieldUntil = Date.now() + 180000;
             this.closeDialog();
@@ -12583,6 +12700,7 @@ export class Main extends Component {
         c.gems -= cost.amount;
         const t = c.pets.find(p => p.id === petId);
         if (t && !t.dead) t.joy = Math.min(100, t.joy + 15);
+        recordAchievement(c.achievements!, 'nightGuard');
         if (!this.commitShop(c)) return;
         this.closeDialog();
         this.renderHeader();

@@ -86,7 +86,86 @@ export function recordDaily(state: DailyState, id: DailyTaskId, delta = 1): void
     state.progress[id] = Math.min(task.target, (state.progress[id] || 0) + delta);
 }
 
-// ===== 成就任务系统（永久累计各类行为次数，分阶逐步提高目标并按阶位发放递增钻石奖励） =====
+// ===== 1000 级玩家成长曲线与段位称号 =====
+export const MAX_PLAYER_LEVEL = 1000;
+
+export function xpNeededForLevel(level: number): number {
+    const lv = Math.max(1, Math.floor(level));
+    if (lv <= 20) return 100 + (lv - 1) * 15;
+    if (lv <= 100) return 400 + (lv - 20) * 35;
+    return 3200 + (lv - 100) * 60;
+}
+
+const LEVEL_CUM_XP: number[] = (() => {
+    const arr = new Array<number>(MAX_PLAYER_LEVEL + 1);
+    arr[0] = 0;
+    arr[1] = 0;
+    for (let lv = 1; lv < MAX_PLAYER_LEVEL; lv++) {
+        arr[lv + 1] = arr[lv] + xpNeededForLevel(lv);
+    }
+    return arr;
+})();
+
+export const MAX_PLAYER_XP = LEVEL_CUM_XP[MAX_PLAYER_LEVEL];
+
+export function playerLevelTitle(level: number): string {
+    if (level >= 1000) return '至高猫狗之神';
+    if (level >= 950) return '永恒星辰主';
+    if (level >= 800) return '传奇乐园主';
+    if (level >= 650) return '云端牧宠使';
+    if (level >= 500) return '王牌驯宠师';
+    if (level >= 350) return '翡翠庄园主';
+    if (level >= 200) return '乐园大领主';
+    if (level >= 100) return '星光守护者';
+    if (level >= 50) return '庭院大管家';
+    if (level >= 25) return '萌宠好伙伴';
+    if (level >= 10) return '暖心小园丁';
+    return '见习铲屎官';
+}
+
+export function calcPlayerLevelInfo(totalXp: number) {
+    const xp = Math.max(0, Math.min(MAX_PLAYER_XP, Math.floor(totalXp || 0)));
+    let lo = 1, hi = MAX_PLAYER_LEVEL;
+    while (lo < hi) {
+        const mid = (lo + hi + 1) >> 1;
+        if (LEVEL_CUM_XP[mid] <= xp) lo = mid;
+        else hi = mid - 1;
+    }
+    const level = lo;
+    const maxed = level >= MAX_PLAYER_LEVEL;
+    const needXp = maxed ? xpNeededForLevel(MAX_PLAYER_LEVEL - 1) : xpNeededForLevel(level);
+    const currentXp = maxed ? needXp : xp - LEVEL_CUM_XP[level];
+    return {
+        level,
+        maxLevel: MAX_PLAYER_LEVEL,
+        maxed,
+        currentXp,
+        needXp,
+        progress: maxed ? 1 : Math.min(1, currentXp / needXp),
+        title: playerLevelTitle(level),
+    };
+}
+
+export function levelMilestoneReward(level: number): { coins: number; gems: number; isMilestone: boolean } {
+    const lv = Math.max(1, Math.min(MAX_PLAYER_LEVEL, Math.floor(level)));
+    const isMajor = lv % 50 === 0 || lv === MAX_PLAYER_LEVEL;
+    const isMilestone = lv % 5 === 0;
+    if (!isMilestone) {
+        return {
+            coins: 60 + Math.min(400, lv * 2),
+            gems: 12 + Math.min(60, Math.floor(lv / 10) * 2),
+            isMilestone: false,
+        };
+    }
+    const mult = isMajor ? 2 : 1;
+    return {
+        coins: (220 + Math.min(2000, lv * 10)) * mult,
+        gems: (40 + Math.min(260, Math.floor(lv / 5) * 6)) * mult,
+        isMilestone: true,
+    };
+}
+
+// ===== 成就任务系统（永久累计各类行为次数，20 阶超长线养成并按阶位发放递增钻石奖励） =====
 export type AchievementId =
     | 'feed'
     | 'clean'
@@ -98,7 +177,10 @@ export type AchievementId =
     | 'heal'
     | 'furniture'
     | 'star'
-    | 'strayAdopt';
+    | 'strayAdopt'
+    | 'level'
+    | 'yardBonus'
+    | 'nightGuard';
 
 export interface AchievementDef {
     id: AchievementId;
@@ -114,16 +196,19 @@ export interface AchievementState {
     claimedTier: Record<AchievementId, number>; // 已领取的阶数（0 表示尚未领取第 1 阶）
 }
 
-const HIGH_FREQ_TARGETS = [5, 15, 35, 70, 120, 200, 350, 600] as const;
-const MID_FREQ_TARGETS = [3, 10, 25, 50, 90, 150, 250, 400] as const;
-const STRAY_TARGETS = [1, 3, 6, 12, 20, 35, 55, 80] as const;
-const TIER_GEMS = [20, 35, 55, 80, 120, 180, 260, 400] as const;
+const HIGH_FREQ_TARGETS = [5, 15, 35, 70, 120, 200, 350, 600, 1000, 1600, 2500, 4000, 6500, 10000, 16000, 25000, 40000, 60000, 80000, 100000] as const;
+const MID_FREQ_TARGETS = [3, 10, 25, 50, 90, 150, 250, 400, 650, 1000, 1600, 2500, 4000, 6000, 9000, 13000, 18000, 22000, 26000, 30000] as const;
+const STRAY_TARGETS = [1, 3, 6, 12, 20, 35, 55, 80, 120, 180, 260, 380, 520, 700, 950, 1250, 1600, 2000, 2500, 3000] as const;
+const LEVEL_TARGETS = [3, 5, 10, 15, 25, 40, 60, 85, 120, 160, 220, 300, 400, 500, 600, 700, 800, 900, 950, 1000] as const;
+const TIER_GEMS = [20, 35, 55, 80, 120, 160, 220, 300, 380, 480, 600, 750, 900, 1100, 1350, 1600, 1900, 2250, 2650, 3200] as const;
 
 export const ACHIEVEMENTS: readonly AchievementDef[] = [
+    { id: 'level', title: '等级突破', verb: '庭院等级达到', icon: 'star', targets: LEVEL_TARGETS, gems: TIER_GEMS },
     { id: 'feed', title: '美食饲养员', verb: '累计喂食', icon: 'feed-cat', targets: HIGH_FREQ_TARGETS, gems: TIER_GEMS },
     { id: 'clean', title: '洁净小管家', verb: '累计清洁/铲屎', icon: 'clean', targets: HIGH_FREQ_TARGETS, gems: TIER_GEMS },
     { id: 'play', title: '快乐玩伴', verb: '累计陪玩/乐园', icon: 'play', targets: HIGH_FREQ_TARGETS, gems: TIER_GEMS },
     { id: 'rest', title: '好梦守护者', verb: '累计休息/睡觉', icon: 'rest', targets: HIGH_FREQ_TARGETS, gems: TIER_GEMS },
+    { id: 'yardBonus', title: '寻宝捕蝶王', verb: '累计捕蝶/挖宝', icon: 'play', targets: MID_FREQ_TARGETS, gems: TIER_GEMS },
     { id: 'adventure', title: '冒险领航员', verb: '累计伙伴外出冒险', icon: 'adventure', targets: MID_FREQ_TARGETS, gems: TIER_GEMS },
     { id: 'recruit', title: '招募达人', verb: '累计招募伙伴', icon: 'recruit', targets: MID_FREQ_TARGETS, gems: TIER_GEMS },
     { id: 'shop', title: '庭院大买手', verb: '累计商店购物', icon: 'shop', targets: MID_FREQ_TARGETS, gems: TIER_GEMS },
@@ -131,6 +216,7 @@ export const ACHIEVEMENTS: readonly AchievementDef[] = [
     { id: 'furniture', title: '庭院建筑师', verb: '累计购买/布置家具', icon: 'furniture', targets: MID_FREQ_TARGETS, gems: TIER_GEMS },
     { id: 'star', title: '星级培育师', verb: '累计伙伴升星', icon: 'star', targets: MID_FREQ_TARGETS, gems: TIER_GEMS },
     { id: 'strayAdopt', title: '爱心救助站', verb: '累计领养流浪伙伴', icon: 'recruit', targets: STRAY_TARGETS, gems: TIER_GEMS },
+    { id: 'nightGuard', title: '深夜守护神', verb: '累计驱赶偷宠贼', icon: 'heal', targets: STRAY_TARGETS, gems: TIER_GEMS },
 ];
 
 export function newAchievements(): AchievementState {
