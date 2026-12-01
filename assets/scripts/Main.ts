@@ -12860,6 +12860,7 @@ export class Main extends Component {
         swimChokeTimer: number;
         swimRipples: Node[];
         tugPos: number;
+        tugRecoil: number;
         rivalSurgeTimer: number;
         rivalSurgeActive: boolean;
         hurdles: Array<{ z: number; node: Node; cleared: boolean; hit: boolean }>;
@@ -12993,28 +12994,110 @@ export class Main extends Component {
         return actor;
     }
 
+    private getSwimRippleMaterial(isPlayer: boolean): Material | null {
+        const key = isPlayer ? 'sport:swim-ripple-player' : 'sport:swim-ripple-ai';
+        const cached = this.materials.get(key);
+        if (cached) return cached;
+        if (typeof document === 'undefined') return null;
+        const canvas = document.createElement('canvas');
+        canvas.width = 256;
+        canvas.height = 320;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) return null;
+        ctx.clearRect(0, 0, 256, 320);
+
+        // 1) 极轻柔的透明水光晕（与手绘泳池无缝融合，绝无生硬实心块）
+        const grad = ctx.createRadialGradient(128, 128, 22, 128, 128, 108);
+        grad.addColorStop(0, 'rgba(235, 252, 255, 0.26)');
+        grad.addColorStop(0.58, isPlayer ? 'rgba(255, 236, 130, 0.16)' : 'rgba(195, 244, 255, 0.14)');
+        grad.addColorStop(1, 'rgba(255, 255, 255, 0)');
+        ctx.fillStyle = grad;
+        ctx.beginPath();
+        ctx.ellipse(128, 128, 108, 118, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        // 2) 手绘水彩风断续白浪涟漪弧（模仿背景手绘水波线条，柔和轻盈）
+        ctx.lineCap = 'round';
+        const drawArc = (rx: number, ry: number, a0: number, a1: number, lw: number, style: string) => {
+            ctx.strokeStyle = style;
+            ctx.lineWidth = lw;
+            ctx.beginPath();
+            ctx.ellipse(128, 126, rx, ry, 0, a0, a1);
+            ctx.stroke();
+        };
+        const outerColor = isPlayer ? 'rgba(255, 232, 110, 0.78)' : 'rgba(255, 255, 255, 0.62)';
+        drawArc(82, 92, -2.55, -0.58, 5.5, outerColor);
+        drawArc(82, 92, 0.25, 1.15, 4.5, 'rgba(255, 255, 255, 0.55)');
+        drawArc(82, 92, 2.00, 2.88, 4.5, 'rgba(255, 255, 255, 0.55)');
+        // 内层细柔白浪
+        drawArc(58, 66, -2.35, -0.78, 4.2, 'rgba(255, 255, 255, 0.78)');
+        drawArc(62, 70, 0.45, 1.35, 3.2, 'rgba(255, 255, 255, 0.45)');
+        drawArc(62, 70, 1.80, 2.68, 3.2, 'rgba(255, 255, 255, 0.45)');
+
+        // 3) 身后渐隐 V 字细柔尾流波纹（自然拖尾，非生硬方块）
+        const wakeL = ctx.createLinearGradient(104, 175, 70, 305);
+        wakeL.addColorStop(0, 'rgba(255, 255, 255, 0.65)');
+        wakeL.addColorStop(1, 'rgba(255, 255, 255, 0)');
+        ctx.strokeStyle = wakeL;
+        ctx.lineWidth = 5;
+        ctx.beginPath();
+        ctx.moveTo(106, 176);
+        ctx.quadraticCurveTo(90, 240, 68, 302);
+        ctx.stroke();
+
+        const wakeR = ctx.createLinearGradient(152, 175, 186, 305);
+        wakeR.addColorStop(0, 'rgba(255, 255, 255, 0.65)');
+        wakeR.addColorStop(1, 'rgba(255, 255, 255, 0)');
+        ctx.strokeStyle = wakeR;
+        ctx.lineWidth = 5;
+        ctx.beginPath();
+        ctx.moveTo(150, 176);
+        ctx.quadraticCurveTo(166, 240, 188, 302);
+        ctx.stroke();
+
+        // 中心几道轻柔横向尾波短弧
+        for (let i = 0; i < 3; i++) {
+            const wy = 204 + i * 32;
+            const alpha = 0.52 - i * 0.15;
+            const hw = 26 + i * 8;
+            ctx.strokeStyle = `rgba(255, 255, 255, ${alpha.toFixed(2)})`;
+            ctx.lineWidth = 4 - i * 0.8;
+            ctx.beginPath();
+            ctx.moveTo(128 - hw, wy);
+            ctx.quadraticCurveTo(128, wy + 12, 128 + hw, wy);
+            ctx.stroke();
+        }
+
+        const imgAsset = new ImageAsset(canvas);
+        const tex = new Texture2D();
+        tex.image = imgAsset;
+        this.compositeTextures.set(key, tex);
+        const mat = new Material();
+        mat.initialize({ effectName: 'builtin-unlit', technique: 1, defines: { USE_TEXTURE: true } });
+        mat.setProperty('mainTexture', tex);
+        mat.setProperty('mainColor', this.color('#FFFFFF'));
+        this.materials.set(key, mat);
+        return mat;
+    }
+
     private createSwimRipple3D(x: number, z: number, isPlayer: boolean): Node {
         const ring = new Node(isPlayer ? '我方3D水波涟漪' : 'AI3D水波涟漪');
         ring.layer = Layers.Enum.DEFAULT;
         this.sportWorldRoot!.addChild(ring);
-        ring.setPosition(x, 0.06, z);
-        // 贴合泳池底色（#49BEEB）的柔和椭圆水波纹：外圈白浪细环 + 内圈清透水色 + 船首破浪 + 身后 V 字尾流白沫！
-        this.shape(ring, 'cylinder', isPlayer ? '#FFE46B' : '#B5F2FF', [0, 0, 0.05], [1.62, 0.025, 1.92]);
-        this.shape(ring, 'cylinder', '#49BEEB', [0, 0.015, 0.05], [1.46, 0.025, 1.74]);
-        // 第二道内层波纹
-        this.shape(ring, 'cylinder', '#E8FBFF', [0, 0.022, 0.08], [1.18, 0.02, 1.38]);
-        this.shape(ring, 'cylinder', '#49BEEB', [0, 0.030, 0.08], [1.04, 0.02, 1.22]);
-        // 胸前破浪水花（左右两道斜向白浪条）
-        this.shape(ring, 'box', '#FFFFFF', [-0.52, 0.045, -0.35], [0.16, 0.04, 0.56], [0, 32, 0]);
-        this.shape(ring, 'box', '#FFFFFF', [0.52, 0.045, -0.35], [0.16, 0.04, 0.56], [0, -32, 0]);
-        // 狗刨前爪两侧溅水弧
-        this.shape(ring, 'sphere', '#FFFFFF', [-0.72, 0.06, 0.12], [0.22, 0.08, 0.42]);
-        this.shape(ring, 'sphere', '#FFFFFF', [0.72, 0.06, 0.12], [0.22, 0.08, 0.42]);
-        // 身后尾流 V 字白浪与渐散水痕
-        this.shape(ring, 'box', '#E8FBFF', [-0.36, 0.04, 1.15], [0.14, 0.03, 0.72], [0, -18, 0]);
-        this.shape(ring, 'box', '#E8FBFF', [0.36, 0.04, 1.15], [0.14, 0.03, 0.72], [0, 18, 0]);
-        this.shape(ring, 'sphere', '#FFFFFF', [0, 0.045, 0.95], [0.42, 0.06, 0.62]);
-        this.shape(ring, 'sphere', '#D8F8FF', [0, 0.04, 1.48], [0.28, 0.05, 0.46]);
+        ring.setPosition(x, 0.04, z + 0.35);
+        const mat = this.getSwimRippleMaterial(isPlayer);
+        if (mat) {
+            let mesh = this.meshes.get('sport:swim-ripple-quad');
+            if (!mesh) {
+                mesh = utils.createMesh(primitives.plane({ width: 2.35, length: 2.95, widthSegments: 1, lengthSegments: 1 }));
+                this.meshes.set('sport:swim-ripple-quad', mesh);
+            }
+            const mr = ring.addComponent(MeshRenderer);
+            mr.mesh = mesh;
+            mr.setSharedMaterial(mat, 0);
+            mr.shadowCastingMode = 0;
+            mr.receiveShadow = 0;
+        }
         return ring;
     }
 
@@ -13029,33 +13112,37 @@ export class Main extends Component {
         extraTiltZ = 0,
     ) {
         if (!actor || !isValid(actor.node, true)) return;
-        const speedMul = mode === 'swim' ? (3.2 + runSpeed * 1.65) : (4.5 + runSpeed * 1.85);
+        const speedMul = mode === 'swim'
+            ? (2.2 + runSpeed * 0.95)
+            : mode === 'tug'
+                ? (2.0 + Math.min(2.6, runSpeed * 0.42))
+                : (4.5 + runSpeed * 1.85);
         actor.walkAge = (actor.walkAge || 0) + dt * speedMul;
         const age = actor.walkAge;
         const rig = actor.rig;
 
         if (mode === 'swim') {
-            // 游泳专属动作：半潜水中水平浮游、左右翻滚换气、高抬头露鼻、快速狗刨划水 + 尾舵摆动！
-            const waveBob = Math.sin(age * 1.45 + actor.phase) * 0.11;
-            const roll = Math.sin(age * 2.1 + actor.phase) * 14;
+            // 游泳专属动作：半潜水中轻柔浮游、自然微微换气摆动、高抬头露鼻 + 舒畅狗刨划水！
+            const waveBob = Math.sin(age * 1.3 + actor.phase) * 0.075;
+            const roll = Math.sin(age * 1.55 + actor.phase) * 6.5;
             actor.visual.setPosition(0, jumpY + waveBob, 0);
-            actor.visual.setScale(1.02, 0.94, 1.08);
-            actor.visual.setRotationFromEuler(leanBackDeg + 14 + Math.sin(age * 1.6) * 4, 0, roll);
+            actor.visual.setScale(1, 1, 1);
+            actor.visual.setRotationFromEuler(leanBackDeg + 12 + Math.sin(age * 1.3) * 2.5, 0, roll);
             if (rig) {
-                const fl = -34 + Math.sin(age * 3.8) * 52;
-                const fr = -34 - Math.sin(age * 3.8) * 52;
-                const bl = 44 + Math.sin(age * 4.4) * 34;
-                const br = 44 - Math.sin(age * 4.4) * 34;
-                if (rig.legFL && isValid(rig.legFL, true)) rig.legFL.setRotationFromEuler(fl, 0, 12);
-                if (rig.legFR && isValid(rig.legFR, true)) rig.legFR.setRotationFromEuler(fr, 0, -12);
-                if (rig.legBL && isValid(rig.legBL, true)) rig.legBL.setRotationFromEuler(bl, 0, 8);
-                if (rig.legBR && isValid(rig.legBR, true)) rig.legBR.setRotationFromEuler(br, 0, -8);
+                const fl = -30 + Math.sin(age * 2.4) * 38;
+                const fr = -30 - Math.sin(age * 2.4) * 38;
+                const bl = 38 + Math.sin(age * 2.7) * 24;
+                const br = 38 - Math.sin(age * 2.7) * 24;
+                if (rig.legFL && isValid(rig.legFL, true)) rig.legFL.setRotationFromEuler(fl, 0, 8);
+                if (rig.legFR && isValid(rig.legFR, true)) rig.legFR.setRotationFromEuler(fr, 0, -8);
+                if (rig.legBL && isValid(rig.legBL, true)) rig.legBL.setRotationFromEuler(bl, 0, 6);
+                if (rig.legBR && isValid(rig.legBR, true)) rig.legBR.setRotationFromEuler(br, 0, -6);
                 if (rig.head && isValid(rig.head, true)) {
-                    rig.head.setRotationFromEuler(-30 - leanBackDeg * 0.45, Math.sin(age * 1.9) * 11, -roll * 0.55);
+                    rig.head.setRotationFromEuler(-26 - leanBackDeg * 0.4, Math.sin(age * 1.2) * 7, -roll * 0.5);
                 }
-                if (rig.earL && isValid(rig.earL, true)) rig.earL.setRotationFromEuler(-10 + Math.sin(age * 3.2) * 8, 0, 8);
-                if (rig.earR && isValid(rig.earR, true)) rig.earR.setRotationFromEuler(-10 - Math.sin(age * 3.2) * 8, 0, -8);
-                if (rig.tail && isValid(rig.tail, true)) rig.tail.setRotationFromEuler(38, Math.sin(age * 3.4) * 34, 0);
+                if (rig.earL && isValid(rig.earL, true)) rig.earL.setRotationFromEuler(-6 + Math.sin(age * 2.2) * 5, 0, 6);
+                if (rig.earR && isValid(rig.earR, true)) rig.earR.setRotationFromEuler(-6 - Math.sin(age * 2.2) * 5, 0, -6);
+                if (rig.tail && isValid(rig.tail, true)) rig.tail.setRotationFromEuler(34, Math.sin(age * 2.2) * 24, 0);
                 if (rig.shadow && isValid(rig.shadow, true)) rig.shadow.active = false;
                 this.animateOutfitVfx(rig.outfitNode, this.socialTime);
                 this.animateCoatVfx(rig.coatVfxNode, this.socialTime);
@@ -13066,25 +13153,26 @@ export class Main extends Component {
 
         const airborne = jumpY > 0.08;
         if (mode === 'tug') {
-            // 拔河专属动作：身体深后仰、前爪死撑蹬地、后腿高频发力、咬紧牙关左右甩头！
-            const strain = Math.sin(age * 5.2);
-            actor.visual.setPosition(0, Math.abs(strain) * 0.06, 0);
-            actor.visual.setScale(1.06, 0.92, 1.04);
-            actor.visual.setRotationFromEuler(leanBackDeg + strain * 4.5, 0, Math.sin(age * 6.5) * 7);
+            // 拔河专属动作：沉稳有力的“一二拉！”慢节拍发力后仰、四爪稳扎地面蹬力，彻底告别高频抽搐！
+            const heave = Math.sin(age);
+            const recoilPitch = extraTiltZ; // 复用参数传入点击拉绳时的单次顺滑后拽力道
+            actor.visual.setPosition(0, 0.02 + Math.max(0, heave) * 0.035, (heave * 0.06) + recoilPitch * 0.008);
+            actor.visual.setScale(1.03, 0.96, 1.02);
+            actor.visual.setRotationFromEuler(leanBackDeg - heave * 6.5 - recoilPitch, 0, Math.sin(age * 0.5) * 3.2);
             if (rig) {
-                const dig = Math.sin(age * 4.8) * 18;
-                if (rig.legFL && isValid(rig.legFL, true)) rig.legFL.setRotationFromEuler(-44 + dig, 0, 10);
-                if (rig.legFR && isValid(rig.legFR, true)) rig.legFR.setRotationFromEuler(-44 - dig, 0, -10);
-                if (rig.legBL && isValid(rig.legBL, true)) rig.legBL.setRotationFromEuler(40 - dig, 0, 6);
-                if (rig.legBR && isValid(rig.legBR, true)) rig.legBR.setRotationFromEuler(40 + dig, 0, -6);
-                if (rig.head && isValid(rig.head, true)) rig.head.setRotationFromEuler(10, Math.sin(age * 5.5) * 14, Math.sin(age * 6) * 8);
-                if (rig.earL && isValid(rig.earL, true)) rig.earL.setRotationFromEuler(-22, 0, 14);
-                if (rig.earR && isValid(rig.earR, true)) rig.earR.setRotationFromEuler(-22, 0, -14);
-                if (rig.tail && isValid(rig.tail, true)) rig.tail.setRotationFromEuler(42, Math.sin(age * 6) * 24, 0);
+                const brace = heave * 9;
+                if (rig.legFL && isValid(rig.legFL, true)) rig.legFL.setRotationFromEuler(-34 + brace, 0, 8);
+                if (rig.legFR && isValid(rig.legFR, true)) rig.legFR.setRotationFromEuler(-34 + brace * 0.85, 0, -8);
+                if (rig.legBL && isValid(rig.legBL, true)) rig.legBL.setRotationFromEuler(30 + brace, 0, 5);
+                if (rig.legBR && isValid(rig.legBR, true)) rig.legBR.setRotationFromEuler(30 + brace * 0.85, 0, -5);
+                if (rig.head && isValid(rig.head, true)) rig.head.setRotationFromEuler(6 - heave * 4, Math.sin(age * 0.5) * 5, 0);
+                if (rig.earL && isValid(rig.earL, true)) rig.earL.setRotationFromEuler(-14, 0, 10);
+                if (rig.earR && isValid(rig.earR, true)) rig.earR.setRotationFromEuler(-14, 0, -10);
+                if (rig.tail && isValid(rig.tail, true)) rig.tail.setRotationFromEuler(32, Math.sin(age * 1.1) * 14, 0);
                 if (rig.shadow && isValid(rig.shadow, true)) {
                     rig.shadow.active = true;
                     rig.shadow.setPosition(0, 0.02, -0.02);
-                    rig.shadow.setScale(1.04, 1, 1.04);
+                    rig.shadow.setScale(1.03, 1, 1.03);
                 }
                 this.animateOutfitVfx(rig.outfitNode, this.socialTime);
                 this.animateCoatVfx(rig.coatVfxNode, this.socialTime);
@@ -13552,7 +13640,7 @@ export class Main extends Component {
             jumpPhase: 0, rivalJumpPhases: [0, 0], rivalNextHurdle: [0, 0], tripTimer: 0,
             holding: false, swimCharge: 0, swimCooldown: 0,
             swimSplashTimer: 0, swimSurgeTimer: 0, swimChokeTimer: 0, swimRipples,
-            tugPos: 0, rivalSurgeTimer: 2.8, rivalSurgeActive: false,
+            tugPos: 0, tugRecoil: 0, rivalSurgeTimer: 2.8, rivalSurgeActive: false,
             hurdles: [], hurdleSpawnAt: 0.65,
             frisbees: [], frisbeeSpawnAt: 0.45,
             aiFrisbees: [], aiFrisbeeSpawnAt: 0.35, aiFrisbeeScores: [0, 0], aiFrisbeeTargetX: [-2.7, 2.7],
@@ -13614,14 +13702,14 @@ export class Main extends Component {
         SoundManager.playSfx('happy');
     }
 
-    private spawnSportSplash3D(x: number, y: number, z: number, colorHex: string, count = 5) {
+    private spawnSportSplash3D(x: number, y: number, z: number, colorHex: string, count = 5, size = 0.22) {
         const m = this.sportMatch;
         if (!m || !this.sportWorldRoot || !isValid(this.sportWorldRoot, true)) return;
         for (let i = 0; i < count; i++) {
             const p = new Node('3D水花尘土'); p.layer = Layers.Enum.DEFAULT;
             this.sportWorldRoot.addChild(p);
             p.setPosition(x + (Math.random() - 0.5) * 0.4, y, z + (Math.random() - 0.5) * 0.4);
-            this.shape(p, 'sphere', colorHex, [0, 0, 0], [0.22, 0.22, 0.22]);
+            this.shape(p, 'sphere', colorHex, [0, 0, 0], [size, size, size]);
             m.splashes.push({
                 node: p,
                 vx: (Math.random() - 0.5) * 1.6,
@@ -13677,8 +13765,9 @@ export class Main extends Component {
             } else {
                 const pull = 0.14 + m.powerRatio * 0.16;
                 m.tugPos = Math.min(2.6, m.tugPos + pull);
+                m.tugRecoil = 1.0;
                 m.score += Math.round(pull * 100);
-                if (m.player3D) this.spawnSportSplash3D(0, 0.2, m.player3D.node.position.z, '#FFE18C', 2);
+                if (m.player3D) this.spawnSportSplash3D(0, 0.16, m.player3D.node.position.z + 0.15, '#FFE18C', 2, 0.14);
             }
         }
     }
@@ -13695,8 +13784,8 @@ export class Main extends Component {
                 const burst = (10.5 + m.powerRatio * 5.2) * (1 + Math.min(0.5, m.combo * 0.1));
                 m.playerDist = Math.min(100, m.playerDist + burst);
                 if (m.player3D) {
-                    this.spawnSportSplash3D(0, 0.25, m.player3D.node.position.z + 0.65, '#FFFFFF', 6);
-                    this.spawnSportSplash3D(0, 0.22, m.player3D.node.position.z + 0.45, '#8CEEFF', 5);
+                    this.spawnSportSplash3D(0, 0.20, m.player3D.node.position.z + 0.55, '#FFFFFF', 5, 0.13);
+                    this.spawnSportSplash3D(0, 0.18, m.player3D.node.position.z + 0.35, '#A6F4FF', 4, 0.12);
                 }
                 this.setSportFeedback(`🌊 涡轮水花冲刺！×${m.combo}`, '#1FA2C4');
                 SoundManager.playSfx('happy');
@@ -13704,12 +13793,12 @@ export class Main extends Component {
                 m.combo = 0;
                 m.swimChokeTimer = 0.45;
                 m.playerDist = Math.min(100, m.playerDist + 3.0);
-                if (m.player3D) this.spawnSportSplash3D(0, 0.25, m.player3D.node.position.z - 0.3, '#D8F8FF', 6);
+                if (m.player3D) this.spawnSportSplash3D(0, 0.20, m.player3D.node.position.z - 0.3, '#E8FBFF', 5, 0.12);
                 this.setSportFeedback('💦 蓄力过头呛水啦！', '#D9534F');
             } else {
                 m.swimSurgeTimer = 0.25;
                 m.playerDist = Math.min(100, m.playerDist + 4.5 + m.powerRatio * 1.8);
-                if (m.player3D) this.spawnSportSplash3D(0, 0.22, m.player3D.node.position.z + 0.55, '#E8FBFF', 4);
+                if (m.player3D) this.spawnSportSplash3D(0, 0.18, m.player3D.node.position.z + 0.45, '#E8FBFF', 3, 0.12);
                 this.setSportFeedback('💧 轻快划水！', '#4BA4D6');
             }
             m.swimCharge = 0;
@@ -13981,9 +14070,9 @@ export class Main extends Component {
                 this.animateSport3DActor(m.player3D, dt, pPaddleSpeed, 0, pSwimPitch, 0, 'swim');
             }
             if (m.swimRipples[0] && isValid(m.swimRipples[0], true)) {
-                m.swimRipples[0].setPosition(0, 0.05, pz);
-                const rPulse = (m.swimSurgeTimer > 0 ? 1.24 : 1.0) + Math.sin(elapsed * 7.5) * 0.11;
-                m.swimRipples[0].setScale(rPulse, 1, rPulse * 1.06);
+                m.swimRipples[0].setPosition(0, 0.04, pz + 0.35);
+                const rPulse = (m.swimSurgeTimer > 0 ? 1.15 : 1.0) + Math.sin(elapsed * 4.5) * 0.06;
+                m.swimRipples[0].setScale(rPulse, 1, rPulse);
             }
             m.rivals3D.forEach((rv, i) => {
                 const rz = 7.8 - (m.rivalDists[i] / 100) * 7.45;
@@ -13992,21 +14081,21 @@ export class Main extends Component {
                 this.animateSport3DActor(rv, dt, 3.8 + i * 0.3, 0, 0, 0, 'swim');
                 const rp = m.swimRipples[i + 1];
                 if (rp && isValid(rp, true)) {
-                    rp.setPosition(rx, 0.05, rz);
-                    const s = 1.0 + Math.sin(elapsed * 7.0 + (i + 1) * 2.1) * 0.10;
-                    rp.setScale(s, 1, s * 1.06);
+                    rp.setPosition(rx, 0.04, rz + 0.35);
+                    const s = 1.0 + Math.sin(elapsed * 4.2 + (i + 1) * 2.1) * 0.06;
+                    rp.setScale(s, 1, s);
                 }
             });
-            // 持续生成狗刨水花与池面白色尾流泡泡！
+            // 持续生成细腻小水珠，轻盈自然不突兀！
             m.swimSplashTimer += dt;
-            if (m.swimSplashTimer >= 0.16) {
+            if (m.swimSplashTimer >= 0.22) {
                 m.swimSplashTimer = 0;
                 if (m.player3D) {
-                    this.spawnSportSplash3D((Math.random() - 0.5) * 0.5, 0.12, pz + 0.65, '#FFFFFF', m.swimSurgeTimer > 0 ? 3 : 2);
+                    this.spawnSportSplash3D((Math.random() - 0.5) * 0.45, 0.10, pz + 0.55, '#FFFFFF', m.swimSurgeTimer > 0 ? 3 : 1, 0.11);
                 }
                 m.rivals3D.forEach((rv) => {
                     const p = rv.node.position;
-                    this.spawnSportSplash3D(p.x + (Math.random() - 0.5) * 0.4, 0.12, p.z + 0.65, '#E4FAFF', 1);
+                    this.spawnSportSplash3D(p.x + (Math.random() - 0.5) * 0.35, 0.10, p.z + 0.55, '#E8FBFF', 1, 0.10);
                 });
             }
             if (m.gaugeFill) {
@@ -14031,17 +14120,18 @@ export class Main extends Component {
                     m.warnLbl.color = this.color(m.rivalSurgeActive ? '#D93B3B' : '#2D8A48');
                 }
             }
+            if (m.tugRecoil > 0) m.tugRecoil = Math.max(0, m.tugRecoil - dt * 5.0);
             const rivalPull = m.rivalSurgeActive ? (m.holding ? 0.15 : 1.45) : (0.50 + m.cupTier * 0.06);
             m.tugPos = Math.min(2.6, Math.max(-2.6, m.tugPos - rivalPull * dt));
             if (m.rope3D) m.rope3D.setPosition(0, 0, m.tugPos * 0.5);
             if (m.ribbon3D) m.ribbon3D.setPosition(0, 0, m.tugPos);
             if (m.player3D) {
                 m.player3D.node.setPosition(0, 0, 7.0 + m.tugPos * 0.35);
-                this.animateSport3DActor(m.player3D, dt, m.holding ? 2.4 : 4.8, 0, m.holding ? -28 : -18, 0, 'tug');
+                this.animateSport3DActor(m.player3D, dt, m.holding ? 1.8 : 3.2, 0, m.holding ? -22 : -15, 0, 'tug', m.tugRecoil * 9);
             }
             if (m.rivals3D[0]) {
                 m.rivals3D[0].node.setPosition(0, 0, 2.2 + m.tugPos * 0.35);
-                this.animateSport3DActor(m.rivals3D[0], dt, m.rivalSurgeActive ? 6.2 : 2.8, 0, m.rivalSurgeActive ? -30 : -16, 0, 'tug');
+                this.animateSport3DActor(m.rivals3D[0], dt, m.rivalSurgeActive ? 4.0 : 2.0, 0, m.rivalSurgeActive ? -24 : -14, 0, 'tug', 0);
             }
             if (m.scoreLbl) m.scoreLbl.string = m.tugPos >= 0 ? `我方占优 ${Math.round(m.tugPos / 0.026)}%` : `对手领先 ${Math.round(-m.tugPos / 0.026)}%`;
             if (m.tugPos >= 2.4 || m.tugPos <= -2.4 || m.timeLeft <= 0) {
