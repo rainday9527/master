@@ -3639,7 +3639,8 @@ export class Main extends Component {
         if (sportsEntry) sportsEntry.active = page === 'home';
         if (page !== 'sports') {
             this.sportMatch = null;
-            this.clearSportArena3D();
+            this.sportHubRefs = null;
+        this.clearSportArena3D();
         }
         this.refreshMemorialEntry();
         this.refreshYardDebuffBanner();
@@ -12849,6 +12850,7 @@ export class Main extends Component {
         boostTimer: number;
         jumpPhase: number;
         rivalJumpPhases: number[];
+        rivalNextHurdle: number[];
         tripTimer: number;
         holding: boolean;
         swimCharge: number;
@@ -12873,6 +12875,13 @@ export class Main extends Component {
         feedbackUntil: number;
         gaugeFill: Graphics | null;
         warnLbl: Label | null;
+    } | null = null;
+
+    private sportHubRefs: {
+        slots: Array<{ petId: number; ring: Node; tagLbl: Label }>;
+        statLine1: Label;
+        statLine2: Label;
+        cardPowerLbls: Array<{ sportId: SportId; pwrLbl: Label }>;
     } | null = null;
 
     private ensureSportsSave(): PetSportsSave {
@@ -12974,20 +12983,37 @@ export class Main extends Component {
         return actor;
     }
 
-    private animateSport3DActor(actor: Actor | null, dt: number, runSpeed: number, jumpY = 0, leanBackDeg = 0) {
+    private animateSport3DActor(actor: Actor | null, dt: number, runSpeed: number, jumpY = 0, leanBackDeg = 0, jumpPhase = 0) {
         if (!actor || !isValid(actor.node, true)) return;
-        actor.walkAge += dt * (4.5 + runSpeed * 1.8);
-        const bob = jumpY > 0.05 ? 0 : Math.abs(Math.sin(actor.walkAge * 2)) * 0.14;
+        actor.walkAge = (actor.walkAge || 0) + dt * (4.5 + runSpeed * 1.8);
+        const airborne = jumpY > 0.08;
+        const bob = airborne ? 0 : Math.abs(Math.sin(actor.walkAge * 2)) * 0.14;
         actor.visual.setPosition(0, jumpY + bob, 0);
-        actor.visual.setRotationFromEuler(leanBackDeg + (jumpY > 0.05 ? -14 : Math.sin(actor.walkAge * 2) * 5), 0, Math.sin(actor.walkAge) * 5);
+        // 68° 俯视透视下，起跳时同步近大远小弹大（+34%）+ 腾空抬头/俯冲倾角，跃栏动作清晰震撼！
+        const leapPop = airborne ? (1 + Math.min(1, jumpY / 3.6) * 0.34) : 1;
+        actor.visual.setScale(leapPop, leapPop, leapPop);
+        const jumpPitch = !airborne ? Math.sin(actor.walkAge * 2) * 5
+            : (jumpPhase > 0 && jumpPhase < 0.5 ? -26 : jumpPhase >= 0.5 ? 16 : -18);
+        actor.visual.setRotationFromEuler(leanBackDeg + jumpPitch, 0, airborne ? 0 : Math.sin(actor.walkAge) * 5);
         const rig = actor.rig;
         if (rig) {
-            const swing = jumpY > 0.05 ? 36 : Math.sin(actor.walkAge * 2.2) * 34;
-            if (rig.fl && isValid(rig.fl, true)) rig.fl.setRotationFromEuler(swing, 0, 0);
-            if (rig.fr && isValid(rig.fr, true)) rig.fr.setRotationFromEuler(-swing, 0, 0);
-            if (rig.bl && isValid(rig.bl, true)) rig.bl.setRotationFromEuler(-swing, 0, 0);
-            if (rig.br && isValid(rig.br, true)) rig.br.setRotationFromEuler(swing, 0, 0);
-            if (rig.tail && isValid(rig.tail, true)) rig.tail.setRotationFromEuler(18, Math.sin(actor.walkAge * 3) * 28, 0);
+            const frontSwing = airborne ? -44 : Math.sin(actor.walkAge * 2.2) * 34;
+            const backSwing = airborne ? 46 : -Math.sin(actor.walkAge * 2.2) * 34;
+            if (rig.legFL && isValid(rig.legFL, true)) rig.legFL.setRotationFromEuler(frontSwing, 0, 0);
+            if (rig.legFR && isValid(rig.legFR, true)) rig.legFR.setRotationFromEuler(airborne ? -40 : -frontSwing, 0, 0);
+            if (rig.legBL && isValid(rig.legBL, true)) rig.legBL.setRotationFromEuler(backSwing, 0, 0);
+            if (rig.legBR && isValid(rig.legBR, true)) rig.legBR.setRotationFromEuler(airborne ? 42 : -backSwing, 0, 0);
+            if (rig.tail && isValid(rig.tail, true)) rig.tail.setRotationFromEuler(airborne ? 32 : 18, Math.sin(actor.walkAge * 3) * 28, 0);
+            if (rig.head && isValid(rig.head, true)) rig.head.setRotationFromEuler(airborne ? -12 : Math.sin(actor.walkAge * 2) * 4, 0, 0);
+            if (rig.shadow && isValid(rig.shadow, true)) {
+                const sScale = Math.max(0.45, 1 - jumpY * 0.14);
+                rig.shadow.setPosition(0, 0.02, -0.02);
+                rig.shadow.setScale(sScale, 1, sScale);
+            }
+            // 同步驱动限定装扮动态特效（星辰皇冠/光翼/星环/幻彩皮毛粒子等），在赛场上同样炫酷流动！
+            this.animateOutfitVfx(rig.outfitNode, this.socialTime);
+            this.animateCoatVfx(rig.coatVfxNode, this.socialTime);
+            this.animateInjuryNode(rig.injuryNode, this.socialTime);
         }
     }
 
@@ -13044,9 +13070,46 @@ export class Main extends Component {
         return lane * (botX - t * (botX - topX));
     }
 
+    private refreshSportsHubSelection() {
+        const refs = this.sportHubRefs;
+        if (!refs) { this.renderSportsHub(); return; }
+        const pet = this.ensureValidSportPet();
+        if (!pet) return;
+        const sports = this.ensureSportsSave();
+        const breed = BREEDS[pet.id];
+        const rarity = RARITY_INFO[breed.rarity];
+        const prof = getOrCreatePetSportProfile(sports, pet.id);
+        const fiveStats = calcPetFiveSportStats(breed.rarity, pet.star, prof, pet.id);
+        const overallPower = calcPetOverallSportPower(breed.rarity, pet.star, prof, sports.energyBoostReady);
+        const rMult = raritySportMultiplier(breed.rarity).toFixed(2).replace(/\.00$/, '');
+
+        for (const s of refs.slots) {
+            const active = s.petId === pet.id;
+            if (isValid(s.ring, true)) s.ring.active = active;
+            if (isValid(s.tagLbl, true)) s.tagLbl.color = this.color(active ? '#C83F14' : '#573218');
+        }
+        if (isValid(refs.statLine1, true)) {
+            refs.statLine1.string = `${this.petDisplayName(pet.id)} [${rarity.label} ×${rMult}]  ★${pet.star}/60 · 运动Lv.${prof.level} · 总战力 ${overallPower}`;
+        }
+        if (isValid(refs.statLine2, true)) {
+            refs.statLine2.string = `速度 ${fiveStats.speed}    弹跳 ${fiveStats.jump}    敏捷 ${fiveStats.agility}    耐力 ${fiveStats.stamina}    力量 ${fiveStats.power}`;
+        }
+        for (const cp of refs.cardPowerLbls) {
+            if (!isValid(cp.pwrLbl, true)) continue;
+            const cleared = sports.cupCleared[cp.sportId] || 0;
+            const nextTier = Math.min(MAX_CUP_TIER, cleared + 1);
+            const cup = CUP_LEAGUES[nextTier - 1];
+            const myPower = calcPetSportPower(breed.rarity, pet.star, prof, cp.sportId, sports.energyBoostReady);
+            cp.pwrLbl.string = `战力 ${myPower} vs ${cup.targetPower}  ·  通关 ${cleared}/${MAX_CUP_TIER}  ·  💎${cup.firstGems}`;
+            cp.pwrLbl.color = this.color(myPower >= cup.targetPower ? '#2E8544' : '#C2532B');
+        }
+    }
+
     public renderSportsHub() {
         if (!this.sheet || !isValid(this.sheet, true)) return;
         this.sportMatch = null;
+        this.sportHubRefs = null;
+        this.sportHubRefs = null;
         this.clearSportArena3D();
         this.ensureSportBackground('bg-hub');
         this.sheet.removeAllChildren();
@@ -13099,16 +13162,18 @@ export class Main extends Component {
             const sorted = this.getSortedAliveSportPets();
             if (sorted.length && this.sportPetId !== sorted[0].id) {
                 this.sportPetId = sorted[0].id;
-                this.renderSportsHub();
+                this.refreshSportsHubSelection();
             } else {
                 this.toast('当前已是战力最强的萌宠啦！');
             }
         }, '#572F13');
         this.sportArtBtn(pickBox, '去升星变强按钮', 'art/shop/buy', 392, 122, 154, 56, '去升星 ›', 20, () => {
-            this.profilePetId = pet.id;
+            const cur = this.ensureValidSportPet();
+            this.profilePetId = cur ? cur.id : pet.id;
             this.open('profile');
         }, '#572F13');
 
+        const slotRefs: Array<{ petId: number; ring: Node; tagLbl: Label }> = [];
         const sortedPets = this.getSortedAliveSportPets().slice(0, 5);
         sortedPets.forEach((ap, idx) => {
             const px = -352 + idx * 176;
@@ -13118,20 +13183,21 @@ export class Main extends Component {
             const aPow = calcPetOverallSportPower(ab.rarity, ap.star, aProf, sports.energyBoostReady);
             const slot = this.uiNode(pickBox, '选宠头像-' + ap.id, px, 14, 152, 162);
             this.albumArt(slot, 'card-' + ab.rarity.toLowerCase(), 0, 0, 152, 162, '选宠卡底框', false);
-            if (active) {
-                const ring = this.uiNode(slot, '选中金框', 0, 0, 160, 170).addComponent(Graphics);
-                ring.strokeColor = this.color('#FF6F2C'); ring.lineWidth = 6;
-                ring.roundRect(-78, -83, 156, 166, 22); ring.stroke();
-            }
+            const ringNode = this.uiNode(slot, '选中金框', 0, 0, 160, 170);
+            const ring = ringNode.addComponent(Graphics);
+            ring.strokeColor = this.color('#FF6F2C'); ring.lineWidth = 6;
+            ring.roundRect(-78, -83, 156, 166, 22); ring.stroke();
+            ringNode.active = active;
             this.albumArt(slot, 'rarity-' + ab.rarity.toLowerCase(), -46, 54, 34, ab.rarity === 'SSSR' ? 40 : 36, '稀有度标');
             this.petAvatar(slot, ap.id, 0, 10, 86, false);
             const tag = this.dailyText(slot, `★${ap.star} 战${aPow}`, 0, -56, 142, 28, 17);
             tag.color = this.color(active ? '#C83F14' : '#573218');
+            slotRefs.push({ petId: ap.id, ring: ringNode, tagLbl: tag });
             this.intercept(slot); this.pressVisualFeedback(slot);
             slot.on(Node.EventType.TOUCH_END, () => {
                 if (this.sportPetId === ap.id) return;
                 this.sportPetId = ap.id;
-                this.renderSportsHub();
+                this.refreshSportsHubSelection();
             }, this);
         });
 
@@ -13144,6 +13210,7 @@ export class Main extends Component {
         // 3) 2×3 卡片式「5 大运动项目 + 荣誉总览」大方阵（不需滚动、一屏舒展尽览！）
         const cardW = 468, cardH = 304, gapX = 28, gapY = 26;
         const startY = 104;
+        const cardPowerLbls: Array<{ sportId: SportId; pwrLbl: Label }> = [];
         SPORTS_CATALOG.forEach((spDef, idx) => {
             const col = idx % 2;
             const row = Math.floor(idx / 2);
@@ -13172,12 +13239,14 @@ export class Main extends Component {
 
             const pwrLbl = this.dailyText(card, `战力 ${myPower} vs ${cup.targetPower}  ·  通关 ${cleared}/${MAX_CUP_TIER}  ·  💎${cup.firstGems}`, 0, -24, 424, 28, 19);
             pwrLbl.color = this.color(myPower >= cup.targetPower ? '#2E8544' : '#C2532B');
+            cardPowerLbls.push({ sportId: spDef.id, pwrLbl });
             const recLbl = this.dailyText(card, `历史最高纪录：${best}`, 0, -56, 424, 24, 17);
             recLbl.color = this.color('#7D5C40');
 
             // 原比例 shop/buy 按钮（228×76 = 3.0 / 214×80 = 2.67:1，饱满舒展！）
             this.sportArtBtn(card, '参赛按钮-' + spDef.id, 'art/shop/buy', 0, -104, 214, 78, '3D 参赛 ▶', 24, () => this.startSportMatch(spDef.id), '#5B2D0E');
         });
+        this.sportHubRefs = { slots: slotRefs, statLine1, statLine2, cardPowerLbls };
 
         // 第 6 格（右下对称卡）：赛季荣誉总览与补给卡
         const sumX = cardW / 2 + gapX / 2;
@@ -13225,6 +13294,7 @@ export class Main extends Component {
         const r2 = rivalPool2[Math.floor(Math.random() * rivalPool2.length)] ?? 2;
         const rivalIds = [r1, r2];
 
+        this.sportHubRefs = null;
         this.clearSportArena3D();
         this.ensureSportBackground(def.bgKey);
 
@@ -13339,7 +13409,7 @@ export class Main extends Component {
             playerDist: 0, rivalDists: [0, 0], score: 0,
             targetScore: Math.round(320 + cupTier * 65),
             combo: 0, boostCharge: 0, boostTimer: 0,
-            jumpPhase: 0, rivalJumpPhases: [0, 0], tripTimer: 0,
+            jumpPhase: 0, rivalJumpPhases: [0, 0], rivalNextHurdle: [0, 0], tripTimer: 0,
             holding: false, swimCharge: 0, swimCooldown: 0,
             tugPos: 0, rivalSurgeTimer: 2.8, rivalSurgeActive: false,
             hurdles: [], hurdleSpawnAt: 0.65,
@@ -13350,9 +13420,9 @@ export class Main extends Component {
             timerLbl, scoreLbl, feedbackLbl, feedbackUntil: 0,
             gaugeFill, warnLbl,
         };
-        // 跨栏赛：在全部三条赛道（左 AI、中玩家、右 AI）起跑线与终点黑白格（z=+0.55）之间各布置 5 座精致 3D 木质跨栏！
+        // 跨栏赛：在全部三条赛道（左 AI、中玩家、右 AI）起跑线与终点黑白格（z=+0.55）之间各布置 4 座大间距 3D 木质跨栏！
         if (sportId === 'hurdles' && this.sportWorldRoot) {
-            const hurdleZs = [6.3, 5.1, 3.9, 2.7, 1.5];
+            const hurdleZs = [6.2, 4.7, 3.2, 1.7];
             for (const hz of hurdleZs) {
                 for (const lane of [-1, 0, 1] as const) {
                     const lx = this.sportPerspectiveLaneX(lane, hz, false);
@@ -13367,7 +13437,8 @@ export class Main extends Component {
                     this.shape(hn, 'box', '#FFFDF5', [-hw * 0.24, 0.88, 0], [0.24, 0.32, 0.24]);
                     this.shape(hn, 'box', '#FFFDF5', [hw * 0.24, 0.88, 0], [0.24, 0.32, 0.24]);
                     if (lane === 0) {
-                        this.shape(hn, 'box', '#FFE259', [0, 0.03, 0.72], [1.55, 0.03, 0.14]);
+                        // 贴合 68° 俯视视角与宠物鼻尖前伸偏移，黄金起跳线前置至 +1.05，踩线即完美跃栏！
+                        this.shape(hn, 'box', '#FFE259', [0, 0.03, 1.05], [1.65, 0.03, 0.18]);
                         this.sportMatch.hurdles.push({ z: hz, node: hn, cleared: false, hit: false });
                     }
                 }
@@ -13443,11 +13514,12 @@ export class Main extends Component {
                 SoundManager.playSfx('happy');
             }
         } else if (m.sportId === 'hurdles') {
-            if (m.jumpPhase > 0) return;
+            if (m.jumpPhase > 0 && m.jumpPhase < 0.85) return;
             m.jumpPhase = 0.001;
-            // 玩家真实沿跑道往前冲刺（pz = 7.8 → +0.55 黑白格终点线），在跨栏前黄金区间起跳即可完美跃栏加速！
+            // 结合 68° 俯视视角与猫狗模型头鼻前伸（~0.86u），只要刚靠近黄金起跳线（pz - h.z ∈ [0.25, 2.15]）即可丝滑起跳完美跃栏！
             const pz = 7.8 - (m.playerDist / 100) * 7.25;
-            const target = m.hurdles.find(h => !h.cleared && !h.hit && (pz - h.z) >= -0.15 && (pz - h.z) <= 1.35);
+            this.spawnSportSplash3D(0, 0.22, pz + 0.2, '#FFE666', 4);
+            const target = m.hurdles.find(h => !h.cleared && !h.hit && (pz - h.z) >= 0.25 && (pz - h.z) <= 2.15);
             if (target) {
                 target.cleared = true;
                 m.combo++;
@@ -13576,38 +13648,45 @@ export class Main extends Component {
         } else if (m.sportId === 'hurdles') {
             if (m.tripTimer > 0) m.tripTimer = Math.max(0, m.tripTimer - dt);
             if (m.boostTimer > 0) m.boostTimer = Math.max(0, m.boostTimer - dt);
-            const runSpeed = (3.9 + m.powerRatio * 1.45) * (m.tripTimer > 0 ? 0.35 : m.boostTimer > 0 ? 1.48 : 1.0);
-            m.playerDist = Math.min(100, m.playerDist + runSpeed * dt);
-            m.rivalDists[0] = Math.min(100, m.rivalDists[0] + baseRivalPace * 0.92 * dt);
-            m.rivalDists[1] = Math.min(100, m.rivalDists[1] + baseRivalPace * 0.86 * dt);
             if (m.jumpPhase > 0) {
-                m.jumpPhase += dt * 1.85;
+                m.jumpPhase += dt * 1.35;
                 if (m.jumpPhase >= 1) m.jumpPhase = 0;
             }
-            const jumpY = m.jumpPhase > 0 ? Math.sin(m.jumpPhase * Math.PI) * 2.3 : 0;
+            const airMomentum = m.jumpPhase > 0 ? 1.42 : 1.0;
+            const runSpeed = (3.9 + m.powerRatio * 1.45) * (m.tripTimer > 0 ? 0.35 : m.boostTimer > 0 ? 1.48 : 1.0) * airMomentum;
+            m.playerDist = Math.min(100, m.playerDist + runSpeed * dt);
+            const jumpY = m.jumpPhase > 0 ? Math.sin(m.jumpPhase * Math.PI) * 3.8 : 0;
             // 玩家与 2 名 AI 3D 萌宠均从底线 z=+7.8 精准冲至森林黑白格终点线 z=+0.55（一撞终点线立刻结算，绝不拖延！）
             const pz = 7.8 - (m.playerDist / 100) * 7.25;
             if (m.player3D) {
                 m.player3D.node.setPosition(0, 0, pz);
-                this.animateSport3DActor(m.player3D, dt, runSpeed, jumpY);
+                this.animateSport3DActor(m.player3D, dt, runSpeed, jumpY, 0, m.jumpPhase);
             }
-            const hurdleZs = [6.3, 5.1, 3.9, 2.7, 1.5];
+            const hurdleZs = [6.2, 4.7, 3.2, 1.7];
             m.rivals3D.forEach((rv, i) => {
+                const aiAirBoost = m.rivalJumpPhases[i] > 0 ? 1.95 : 1.0;
+                const paceMult = i === 0 ? 0.90 : 0.84;
+                m.rivalDists[i] = Math.min(100, m.rivalDists[i] + baseRivalPace * paceMult * aiAirBoost * dt);
                 const rz = 7.8 - (m.rivalDists[i] / 100) * 7.25;
-                rv.node.setPosition(this.sportPerspectiveLaneX(i === 0 ? -1 : 1, rz, false), 0, rz);
-                // AI 对手接近各自赛道的每座 3D 跨栏时真实腾空跃栏！
-                let rJump = 0;
-                for (const hz of hurdleZs) {
-                    const diff = Math.abs(rz - hz);
-                    if (diff < 0.65) {
-                        rJump = Math.max(rJump, Math.cos((diff / 0.65) * Math.PI * 0.5) * 2.1);
-                    }
+                const rx = this.sportPerspectiveLaneX(i === 0 ? -1 : 1, rz, false);
+                rv.node.setPosition(rx, 0, rz);
+                // AI 对手接近各自赛道的下一座 3D 跨栏时，触发真实分段抛物线腾空跃栏 + 起跳金光尘土！
+                const nextIdx = m.rivalNextHurdle[i] || 0;
+                if (nextIdx < hurdleZs.length && m.rivalJumpPhases[i] === 0 && rz <= hurdleZs[nextIdx] + 0.56) {
+                    m.rivalJumpPhases[i] = 0.001;
+                    m.rivalNextHurdle[i] = nextIdx + 1;
+                    this.spawnSportSplash3D(rx, 0.22, rz + 0.2, '#FFE680', 4);
                 }
-                this.animateSport3DActor(rv, dt, baseRivalPace * 0.78, rJump);
+                if (m.rivalJumpPhases[i] > 0) {
+                    m.rivalJumpPhases[i] += dt * 1.35;
+                    if (m.rivalJumpPhases[i] >= 1) m.rivalJumpPhases[i] = 0;
+                }
+                const rJump = m.rivalJumpPhases[i] > 0 ? Math.sin(m.rivalJumpPhases[i] * Math.PI) * 3.8 : 0;
+                this.animateSport3DActor(rv, dt, baseRivalPace * 0.78, rJump, 0, m.rivalJumpPhases[i]);
             });
-            // 检测玩家是否撞上未跃过的固定栏杆（绝不瞬移、绝不闪烁！）
+            // 碰撞检测与 68° 俯视视觉鼻尖对齐（pz - h.z ∈ [0.35, 0.95] 对应鼻尖/前胸触栏瞬间）
             for (const h of m.hurdles) {
-                if (!h.cleared && !h.hit && Math.abs(pz - h.z) < 0.34) {
+                if (!h.cleared && !h.hit && (pz - h.z) >= 0.35 && (pz - h.z) <= 0.95) {
                     if (jumpY >= 0.85) {
                         h.cleared = true;
                         m.combo++;
