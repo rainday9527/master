@@ -12,6 +12,8 @@ export interface SportDef {
     name: string;
     shortName: string;
     icon: string;
+    bgKey: string;
+    venueName: string;
     primaryStat: SportStatKey;
     secondaryStat: SportStatKey;
     statLabel: string;
@@ -34,10 +36,12 @@ export const SPORTS_CATALOG: readonly SportDef[] = [
         name: '极速冲刺赛',
         shortName: '百米冲刺',
         icon: 'sport-sprint',
+        bgKey: 'arena-bg',
+        venueName: '阳光草地跑道',
         primaryStat: 'speed',
         secondaryStat: 'power',
         statLabel: '主考：速度 + 力量',
-        controlTip: '节奏快点屏幕加速，蓄满冲刺条自动金光爆气！',
+        controlTip: '节奏快点屏幕加速，蓄满冲刺条触发金光爆气！',
         accentColor: '#E56C47',
         durationSec: 18,
     },
@@ -46,10 +50,12 @@ export const SPORTS_CATALOG: readonly SportDef[] = [
         name: '障碍跨栏赛',
         shortName: '跨栏赛',
         icon: 'sport-hurdles',
+        bgKey: 'bg-hurdles',
+        venueName: '森林木栏赛道',
         primaryStat: 'jump',
         secondaryStat: 'speed',
         statLabel: '主考：弹跳 + 速度',
-        controlTip: '栏杆进入金区瞬间点击起跳，Perfect 连击加速！',
+        controlTip: '栏杆靠近时点击起跳，Perfect 连击大幅加速！',
         accentColor: '#E69B35',
         durationSec: 20,
     },
@@ -58,10 +64,12 @@ export const SPORTS_CATALOG: readonly SportDef[] = [
         name: '空中飞盘赛',
         shortName: '接飞盘',
         icon: 'sport-frisbee',
+        bgKey: 'bg-frisbee',
+        venueName: '海风大草坪',
         primaryStat: 'agility',
         secondaryStat: 'jump',
         statLabel: '主考：敏捷 + 弹跳',
-        controlTip: '点击飞盘落点（左/中/右）高空飞扑接盘，最高 ×5 连击！',
+        controlTip: '点击飞盘落点（左/中/右）飞扑接盘，最高 ×5 连击！',
         accentColor: '#4BA4D6',
         durationSec: 20,
     },
@@ -70,6 +78,8 @@ export const SPORTS_CATALOG: readonly SportDef[] = [
         name: '萌宠游泳赛',
         shortName: '游泳赛',
         icon: 'sport-swim',
+        bgKey: 'bg-swim',
+        venueName: '碧蓝阳光泳池',
         primaryStat: 'stamina',
         secondaryStat: 'speed',
         statLabel: '主考：耐力 + 速度',
@@ -82,10 +92,12 @@ export const SPORTS_CATALOG: readonly SportDef[] = [
         name: '大力拔河赛',
         shortName: '拔河赛',
         icon: 'sport-tug',
+        bgKey: 'bg-tug',
+        venueName: '庆典拔河广场',
         primaryStat: 'power',
         secondaryStat: 'stamina',
         statLabel: '主考：力量 + 耐力',
-        controlTip: '狂点拉绳压制对手！对手红光蓄力时按住「稳住阵脚」防滑！',
+        controlTip: '狂点拉绳压制对手！对手红光蓄力时按住稳住阵脚！',
         accentColor: '#B85B9E',
         durationSec: 18,
     },
@@ -233,6 +245,21 @@ export function calcPetSportPower(
     const baseStat = 85 + primary * 5.5 + secondary * 3.0;
     const boost = energyBoost ? 1.25 : 1.0;
     return Math.round(baseStat * rMult * starMult * lvMult * boost);
+}
+
+/** 计算宠物展示用 5 维运动属性值（直接体现稀有度与升星价值 + 参赛运动等级成长） */
+export function calcPetFiveSportStats(rarity: PetRarity, star: number, profile: PetSportProfile, petId = 0): Record<SportStatKey, number> {
+    const rMult = raritySportMultiplier(rarity);
+    const starMult = 1 + Math.max(0, Math.floor(star) - 1) * 0.14;
+    const lvMult = 1 + Math.max(0, profile.level - 1) * 0.04;
+    const bias = (idx: number) => 0.92 + (((petId * 7 + idx * 13) % 5) * 0.04);
+    const keys: SportStatKey[] = ['speed', 'jump', 'agility', 'stamina', 'power'];
+    const out = {} as Record<SportStatKey, number>;
+    keys.forEach((k, idx) => {
+        const trained = (profile.stats[k] || 1) - 1;
+        out[k] = Math.round((45 + trained * 4) * bias(idx) * rMult * starMult * lvMult);
+    });
+    return out;
 }
 
 export function calcPetOverallSportPower(rarity: PetRarity, star: number, profile: PetSportProfile, energyBoost = false): number {
