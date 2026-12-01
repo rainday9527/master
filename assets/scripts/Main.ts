@@ -4039,7 +4039,7 @@ export class Main extends Component {
         };
         this.showDialog(
             `🎉 达成 Lv.${level} 里程碑！`,
-            `恭喜晋升【${titleName}】（最高 Lv.${MAX_PLAYER_LEVEL}）！\n里程碑礼包：🪙 ${rw.coins} 金币 + 💎 ${rw.gems} 钻石\n看广告可立享 3 倍暴击：🪙 ${rw.coins * 3} + 💎 ${rw.gems * 3}！`,
+            `恭喜晋升【${titleName}】（最高 Lv.${MAX_PLAYER_LEVEL}）！\n里程碑礼包：金币 +${rw.coins}、钻石 +${rw.gems}\n看广告可立享 3 倍暴击：金币 +${rw.coins * 3}、钻石 +${rw.gems * 3}！`,
             [
                 {
                     title: '看广告 3 倍领',
@@ -13317,7 +13317,7 @@ export class Main extends Component {
             const nextTier = Math.min(MAX_CUP_TIER, cleared + 1);
             const cup = CUP_LEAGUES[nextTier - 1];
             const myPower = calcPetSportPower(breed.rarity, pet.star, prof, cp.sportId, sports.energyBoostReady);
-            cp.pwrLbl.string = `战力 ${myPower} vs ${cup.targetPower}  ·  通关 ${cleared}/${MAX_CUP_TIER}  ·  💎${cup.firstGems}`;
+            cp.pwrLbl.string = `战力 ${myPower} vs ${cup.targetPower} · 通关 ${cleared}/${MAX_CUP_TIER}`;
             cp.pwrLbl.color = this.color(myPower >= cup.targetPower ? '#2E8544' : '#C2532B');
         }
     }
@@ -13454,11 +13454,32 @@ export class Main extends Component {
             const stLbl = this.dailyText(card, spDef.statLabel, 62, 20, 286, 26, 18);
             stLbl.color = this.color('#7D5C40'); stLbl.horizontalAlign = Label.HorizontalAlign.LEFT;
 
-            const pwrLbl = this.dailyText(card, `战力 ${myPower} vs ${cup.targetPower}  ·  通关 ${cleared}/${MAX_CUP_TIER}  ·  💎${cup.firstGems}`, 0, -24, 424, 28, 19);
+            const pwrLbl = this.dailyText(card, `战力 ${myPower} vs ${cup.targetPower} · 通关 ${cleared}/${MAX_CUP_TIER}`, -44, -24, 316, 28, 19);
             pwrLbl.color = this.color(myPower >= cup.targetPower ? '#2E8544' : '#C2532B');
+            pwrLbl.horizontalAlign = Label.HorizontalAlign.LEFT;
             cardPowerLbls.push({ sportId: spDef.id, pwrLbl });
-            const recLbl = this.dailyText(card, `历史最高纪录：${best}`, 0, -56, 424, 24, 17);
-            recLbl.color = this.color('#7D5C40');
+            // 统一使用项目原版手绘钻石/金币图标（art/header/diamond-icon 与 coin-icon），杜绝两套风格！
+            const gemIcNode = this.uiNode(card, '首通钻石图标', 136, -24, 28, 25);
+            const gemIcSp = gemIcNode.addComponent(Sprite); gemIcSp.sizeMode = Sprite.SizeMode.CUSTOM;
+            resources.load('art/header/diamond-icon/spriteFrame', SpriteFrame, (e, f) => {
+                if (e || !f || !isValid(gemIcSp, true) || !isValid(gemIcNode, true)) return;
+                gemIcSp.spriteFrame = f;
+                gemIcNode.getComponent(UITransform)!.setContentSize(28, 28 * f.rect.height / f.rect.width);
+            });
+            const gemValLbl = this.dailyText(card, `+${cup.firstGems}`, 184, -24, 64, 26, 19);
+            gemValLbl.color = this.color('#2A76C2'); gemValLbl.horizontalAlign = Label.HorizontalAlign.LEFT;
+
+            const recLbl = this.dailyText(card, `历史最高纪录：${best}`, -44, -56, 316, 24, 17);
+            recLbl.color = this.color('#7D5C40'); recLbl.horizontalAlign = Label.HorizontalAlign.LEFT;
+            const coinIcNode = this.uiNode(card, '夺冠金币图标', 136, -56, 26, 26);
+            const coinIcSp = coinIcNode.addComponent(Sprite); coinIcSp.sizeMode = Sprite.SizeMode.CUSTOM;
+            resources.load('art/header/coin-icon/spriteFrame', SpriteFrame, (e, f) => {
+                if (e || !f || !isValid(coinIcSp, true) || !isValid(coinIcNode, true)) return;
+                coinIcSp.spriteFrame = f;
+                coinIcNode.getComponent(UITransform)!.setContentSize(26, 26 * f.rect.height / f.rect.width);
+            });
+            const coinValLbl = this.dailyText(card, `+${cup.winCoins}`, 184, -56, 64, 24, 18);
+            coinValLbl.color = this.color('#B56318'); coinValLbl.horizontalAlign = Label.HorizontalAlign.LEFT;
 
             // 原比例 shop/buy 按钮（228×76 = 3.0 / 214×80 = 2.67:1，饱满舒展！）
             this.sportArtBtn(card, '参赛按钮-' + spDef.id, 'art/shop/buy', 0, -104, 214, 78, '3D 参赛 ▶', 24, () => this.startSportMatch(spDef.id), '#5B2D0E');
@@ -14172,12 +14193,11 @@ export class Main extends Component {
         this.refreshTaskRedDots();
         SoundManager.playSfx(won ? 'happy' : 'sick');
 
-        const resultTitle = won ? `🥇 ${def.shortName}夺冠！` : `🥈 ${def.shortName}惜败`;
+        const resultTitle = won ? `${def.shortName}夺冠！` : `${def.shortName}惜败`;
         const desc = [
             `${this.petDisplayName(m.petId)} 赛场得分：${score}` + (isFirstClear ? `（首通 ${cup.name}！）` : ''),
-            `获得：🪙 ${baseCoins} 金币` + (baseGems > 0 ? `  +  💎 ${baseGems} 钻石` : ''),
             `运动经验 +${baseSportXp}（当前运动 Lv.${prof.level}` + (lvUp > 0 ? `，升级 +${lvUp}！` : '') + '）',
-            won ? '看广告可再领双倍金币与运动经验！' : '去强化属性或喝瓶能量饮料，下次必胜！',
+            won ? '看广告可再领双倍奖金与运动经验！' : '去升星或喝瓶能量饮料，下次必胜！',
         ].join('\n');
 
         const sportIdSaved = m.sportId;
@@ -14213,6 +14233,35 @@ export class Main extends Component {
                 },
             ],
         );
+        // 在结算弹窗安全内容区嵌入项目统一的手绘金币/钻石奖励行（art/header/coin-icon & diamond-icon）
+        const dlgContent = this.dialog?.getChildByName('通用弹窗面板')?.getChildByName('弹窗安全内容');
+        if (dlgContent) {
+            const bodyNode = dlgContent.getChildByName('弹窗正文');
+            if (bodyNode) bodyNode.setPosition(0, 74, 0);
+            const rwRow = this.uiNode(dlgContent, '运动结算货币奖励行', 0, -14, 420, 44);
+            const hasGems = baseGems > 0;
+            const coinX = hasGems ? -94 : -24;
+            const cIcon = this.uiNode(rwRow, '结算金币图标', coinX, 0, 34, 34);
+            const cSp = cIcon.addComponent(Sprite); cSp.sizeMode = Sprite.SizeMode.CUSTOM;
+            resources.load('art/header/coin-icon/spriteFrame', SpriteFrame, (e, f) => {
+                if (e || !f || !isValid(cSp, true) || !isValid(cIcon, true)) return;
+                cSp.spriteFrame = f;
+                cIcon.getComponent(UITransform)!.setContentSize(34, 34 * f.rect.height / f.rect.width);
+            });
+            const cLbl = this.headerText(rwRow, `+${baseCoins}`, coinX + 58, 0, 92, 34, 28);
+            cLbl.color = this.color('#8B4712'); cLbl.horizontalAlign = Label.HorizontalAlign.LEFT;
+            if (hasGems) {
+                const gIcon = this.uiNode(rwRow, '结算钻石图标', 58, 0, 36, 32);
+                const gSp = gIcon.addComponent(Sprite); gSp.sizeMode = Sprite.SizeMode.CUSTOM;
+                resources.load('art/header/diamond-icon/spriteFrame', SpriteFrame, (e, f) => {
+                    if (e || !f || !isValid(gSp, true) || !isValid(gIcon, true)) return;
+                    gSp.spriteFrame = f;
+                    gIcon.getComponent(UITransform)!.setContentSize(36, 36 * f.rect.height / f.rect.width);
+                });
+                const gLbl = this.headerText(rwRow, `+${baseGems}`, 114, 0, 88, 34, 28);
+                gLbl.color = this.color('#246DB8'); gLbl.horizontalAlign = Label.HorizontalAlign.LEFT;
+            }
+        }
         const closeBtn = this.dialog?.getChildByName('通用弹窗面板')?.getChildByName('商店素材-close');
         if (closeBtn) {
             closeBtn.off(Node.EventType.TOUCH_END);
