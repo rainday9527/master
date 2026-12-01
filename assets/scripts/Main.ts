@@ -12855,6 +12855,10 @@ export class Main extends Component {
         holding: boolean;
         swimCharge: number;
         swimCooldown: number;
+        swimSplashTimer: number;
+        swimSurgeTimer: number;
+        swimChokeTimer: number;
+        swimRipples: Node[];
         tugPos: number;
         rivalSurgeTimer: number;
         rivalSurgeActive: boolean;
@@ -12862,6 +12866,10 @@ export class Main extends Component {
         hurdleSpawnAt: number;
         frisbees: Array<{ lane: number; y: number; z: number; speed: number; node: Node; caught: boolean }>;
         frisbeeSpawnAt: number;
+        aiFrisbees: Array<{ aiIdx: number; targetX: number; targetZ: number; x: number; y: number; z: number; speed: number; node: Node; caught: boolean; willCatch: boolean }>;
+        aiFrisbeeSpawnAt: number;
+        aiFrisbeeScores: number[];
+        aiFrisbeeTargetX: number[];
         splashes: Array<{ node: Node; vx: number; vy: number; vz: number; age: number; life: number }>;
         playerLane: number;
         player3D: Actor | null;
@@ -12955,13 +12963,13 @@ export class Main extends Component {
         }
     }
 
-    private spawnSport3DPet(breedId: number, x: number, z: number, facingDeg: number, isPlayer: boolean, petOverride?: Pet): Actor {
+    private spawnSport3DPet(breedId: number, x: number, z: number, facingDeg: number, isPlayer: boolean, petOverride?: Pet, isSwim = false): Actor {
         const b = BREEDS[breedId];
         const petData = petOverride ? { ...petOverride } : this.makePet(breedId);
         const root = new Node((isPlayer ? '赛场我方3D-' : '赛场AI3D-') + b.name);
         root.layer = Layers.Enum.DEFAULT;
         this.sportWorldRoot!.addChild(root);
-        root.setPosition(x, 0, z);
+        root.setPosition(x, isSwim ? -0.46 : 0, z);
         const sc = this.petNodeScale * 1.42;
         root.setScale(sc, sc, sc);
         root.setRotationFromEuler(0, facingDeg, 0);
@@ -12969,10 +12977,12 @@ export class Main extends Component {
         const fb = new Node('Fallback'); fb.layer = Layers.Enum.DEFAULT; visual.addChild(fb);
         this.shape(fb, 'sphere', b.color, [0, 0.64, -0.1], [1.42, 1.24, 1.5]);
         this.shape(fb, 'sphere', b.color, [0, 1.06, 0.54], [1.62, 1.46, 1.38]);
-        // 脚底阴影 + 玩家专属金色光环（一眼认出自己的萌宠）
-        this.shape(root, 'cylinder', '#3E2C1C', [0, 0.02, 0], [1.15, 0.03, 1.15]);
-        if (isPlayer) {
-            this.shape(root, 'cylinder', '#FFE159', [0, 0.04, 0], [1.48, 0.04, 1.48]);
+        // 陆地赛场显示脚底阴影 + 玩家金圈；泳池赛场不放陆地黑影，改用独立 3D 水花涟漪圈！
+        if (!isSwim) {
+            this.shape(root, 'cylinder', '#3E2C1C', [0, 0.02, 0], [1.15, 0.03, 1.15]);
+            if (isPlayer) {
+                this.shape(root, 'cylinder', '#FFE159', [0, 0.04, 0], [1.48, 0.04, 1.48]);
+            }
         }
         const actor: Actor = {
             node: root, visual, pet: petData, target: root.position.clone(),
@@ -12983,30 +12993,149 @@ export class Main extends Component {
         return actor;
     }
 
-    private animateSport3DActor(actor: Actor | null, dt: number, runSpeed: number, jumpY = 0, leanBackDeg = 0, jumpPhase = 0) {
+    private createSwimRipple3D(x: number, z: number, isPlayer: boolean): Node {
+        const ring = new Node(isPlayer ? '我方3D水波涟漪' : 'AI3D水波涟漪');
+        ring.layer = Layers.Enum.DEFAULT;
+        this.sportWorldRoot!.addChild(ring);
+        ring.setPosition(x, 0.06, z);
+        // 贴合泳池底色（#49BEEB）的柔和椭圆水波纹：外圈白浪细环 + 内圈清透水色 + 船首破浪 + 身后 V 字尾流白沫！
+        this.shape(ring, 'cylinder', isPlayer ? '#FFE46B' : '#B5F2FF', [0, 0, 0.05], [1.62, 0.025, 1.92]);
+        this.shape(ring, 'cylinder', '#49BEEB', [0, 0.015, 0.05], [1.46, 0.025, 1.74]);
+        // 第二道内层波纹
+        this.shape(ring, 'cylinder', '#E8FBFF', [0, 0.022, 0.08], [1.18, 0.02, 1.38]);
+        this.shape(ring, 'cylinder', '#49BEEB', [0, 0.030, 0.08], [1.04, 0.02, 1.22]);
+        // 胸前破浪水花（左右两道斜向白浪条）
+        this.shape(ring, 'box', '#FFFFFF', [-0.52, 0.045, -0.35], [0.16, 0.04, 0.56], [0, 32, 0]);
+        this.shape(ring, 'box', '#FFFFFF', [0.52, 0.045, -0.35], [0.16, 0.04, 0.56], [0, -32, 0]);
+        // 狗刨前爪两侧溅水弧
+        this.shape(ring, 'sphere', '#FFFFFF', [-0.72, 0.06, 0.12], [0.22, 0.08, 0.42]);
+        this.shape(ring, 'sphere', '#FFFFFF', [0.72, 0.06, 0.12], [0.22, 0.08, 0.42]);
+        // 身后尾流 V 字白浪与渐散水痕
+        this.shape(ring, 'box', '#E8FBFF', [-0.36, 0.04, 1.15], [0.14, 0.03, 0.72], [0, -18, 0]);
+        this.shape(ring, 'box', '#E8FBFF', [0.36, 0.04, 1.15], [0.14, 0.03, 0.72], [0, 18, 0]);
+        this.shape(ring, 'sphere', '#FFFFFF', [0, 0.045, 0.95], [0.42, 0.06, 0.62]);
+        this.shape(ring, 'sphere', '#D8F8FF', [0, 0.04, 1.48], [0.28, 0.05, 0.46]);
+        return ring;
+    }
+
+    private animateSport3DActor(
+        actor: Actor | null,
+        dt: number,
+        runSpeed: number,
+        jumpY = 0,
+        leanBackDeg = 0,
+        jumpPhase = 0,
+        mode: 'run' | 'swim' | 'frisbee' | 'tug' = 'run',
+        extraTiltZ = 0,
+    ) {
         if (!actor || !isValid(actor.node, true)) return;
-        actor.walkAge = (actor.walkAge || 0) + dt * (4.5 + runSpeed * 1.8);
-        const airborne = jumpY > 0.08;
-        const bob = airborne ? 0 : Math.abs(Math.sin(actor.walkAge * 2)) * 0.14;
-        actor.visual.setPosition(0, jumpY + bob, 0);
-        // 68° 俯视透视下，起跳时同步近大远小弹大（+34%）+ 腾空抬头/俯冲倾角，跃栏动作清晰震撼！
-        const leapPop = airborne ? (1 + Math.min(1, jumpY / 3.6) * 0.34) : 1;
-        actor.visual.setScale(leapPop, leapPop, leapPop);
-        const jumpPitch = !airborne ? Math.sin(actor.walkAge * 2) * 5
-            : (jumpPhase > 0 && jumpPhase < 0.5 ? -26 : jumpPhase >= 0.5 ? 16 : -18);
-        actor.visual.setRotationFromEuler(leanBackDeg + jumpPitch, 0, airborne ? 0 : Math.sin(actor.walkAge) * 5);
+        const speedMul = mode === 'swim' ? (3.2 + runSpeed * 1.65) : (4.5 + runSpeed * 1.85);
+        actor.walkAge = (actor.walkAge || 0) + dt * speedMul;
+        const age = actor.walkAge;
         const rig = actor.rig;
+
+        if (mode === 'swim') {
+            // 游泳专属动作：半潜水中水平浮游、左右翻滚换气、高抬头露鼻、快速狗刨划水 + 尾舵摆动！
+            const waveBob = Math.sin(age * 1.45 + actor.phase) * 0.11;
+            const roll = Math.sin(age * 2.1 + actor.phase) * 14;
+            actor.visual.setPosition(0, jumpY + waveBob, 0);
+            actor.visual.setScale(1.02, 0.94, 1.08);
+            actor.visual.setRotationFromEuler(leanBackDeg + 14 + Math.sin(age * 1.6) * 4, 0, roll);
+            if (rig) {
+                const fl = -34 + Math.sin(age * 3.8) * 52;
+                const fr = -34 - Math.sin(age * 3.8) * 52;
+                const bl = 44 + Math.sin(age * 4.4) * 34;
+                const br = 44 - Math.sin(age * 4.4) * 34;
+                if (rig.legFL && isValid(rig.legFL, true)) rig.legFL.setRotationFromEuler(fl, 0, 12);
+                if (rig.legFR && isValid(rig.legFR, true)) rig.legFR.setRotationFromEuler(fr, 0, -12);
+                if (rig.legBL && isValid(rig.legBL, true)) rig.legBL.setRotationFromEuler(bl, 0, 8);
+                if (rig.legBR && isValid(rig.legBR, true)) rig.legBR.setRotationFromEuler(br, 0, -8);
+                if (rig.head && isValid(rig.head, true)) {
+                    rig.head.setRotationFromEuler(-30 - leanBackDeg * 0.45, Math.sin(age * 1.9) * 11, -roll * 0.55);
+                }
+                if (rig.earL && isValid(rig.earL, true)) rig.earL.setRotationFromEuler(-10 + Math.sin(age * 3.2) * 8, 0, 8);
+                if (rig.earR && isValid(rig.earR, true)) rig.earR.setRotationFromEuler(-10 - Math.sin(age * 3.2) * 8, 0, -8);
+                if (rig.tail && isValid(rig.tail, true)) rig.tail.setRotationFromEuler(38, Math.sin(age * 3.4) * 34, 0);
+                if (rig.shadow && isValid(rig.shadow, true)) rig.shadow.active = false;
+                this.animateOutfitVfx(rig.outfitNode, this.socialTime);
+                this.animateCoatVfx(rig.coatVfxNode, this.socialTime);
+                this.animateInjuryNode(rig.injuryNode, this.socialTime);
+            }
+            return;
+        }
+
+        const airborne = jumpY > 0.08;
+        if (mode === 'tug') {
+            // 拔河专属动作：身体深后仰、前爪死撑蹬地、后腿高频发力、咬紧牙关左右甩头！
+            const strain = Math.sin(age * 5.2);
+            actor.visual.setPosition(0, Math.abs(strain) * 0.06, 0);
+            actor.visual.setScale(1.06, 0.92, 1.04);
+            actor.visual.setRotationFromEuler(leanBackDeg + strain * 4.5, 0, Math.sin(age * 6.5) * 7);
+            if (rig) {
+                const dig = Math.sin(age * 4.8) * 18;
+                if (rig.legFL && isValid(rig.legFL, true)) rig.legFL.setRotationFromEuler(-44 + dig, 0, 10);
+                if (rig.legFR && isValid(rig.legFR, true)) rig.legFR.setRotationFromEuler(-44 - dig, 0, -10);
+                if (rig.legBL && isValid(rig.legBL, true)) rig.legBL.setRotationFromEuler(40 - dig, 0, 6);
+                if (rig.legBR && isValid(rig.legBR, true)) rig.legBR.setRotationFromEuler(40 + dig, 0, -6);
+                if (rig.head && isValid(rig.head, true)) rig.head.setRotationFromEuler(10, Math.sin(age * 5.5) * 14, Math.sin(age * 6) * 8);
+                if (rig.earL && isValid(rig.earL, true)) rig.earL.setRotationFromEuler(-22, 0, 14);
+                if (rig.earR && isValid(rig.earR, true)) rig.earR.setRotationFromEuler(-22, 0, -14);
+                if (rig.tail && isValid(rig.tail, true)) rig.tail.setRotationFromEuler(42, Math.sin(age * 6) * 24, 0);
+                if (rig.shadow && isValid(rig.shadow, true)) {
+                    rig.shadow.active = true;
+                    rig.shadow.setPosition(0, 0.02, -0.02);
+                    rig.shadow.setScale(1.04, 1, 1.04);
+                }
+                this.animateOutfitVfx(rig.outfitNode, this.socialTime);
+                this.animateCoatVfx(rig.coatVfxNode, this.socialTime);
+                this.animateInjuryNode(rig.injuryNode, this.socialTime);
+            }
+            return;
+        }
+
+        // 奔跑 / 跨栏 / 飞盘：真实四足飞驰步态 + 呼吸弹性拉伸 + 68° 透视高跃弹大 + 耳朵弹性摆动！
+        const bob = airborne ? 0 : Math.abs(Math.sin(age * 2.2)) * (runSpeed > 1.2 ? 0.18 : 0.08);
+        actor.visual.setPosition(0, jumpY + bob, 0);
+        if (airborne) {
+            const leapPop = 1 + Math.min(1, jumpY / 3.5) * 0.34;
+            actor.visual.setScale(leapPop, leapPop, leapPop);
+        } else {
+            const stretch = runSpeed > 1.2 ? (1 + Math.sin(age * 4.4) * 0.055) : (1 + Math.sin(age * 2.2) * 0.025);
+            actor.visual.setScale(1 / Math.sqrt(stretch), stretch, 1.02);
+        }
+        const runLean = mode === 'frisbee' ? 4 : Math.min(13, runSpeed * 1.45);
+        const jumpPitch = !airborne
+            ? (runLean + Math.sin(age * 2.2) * 6)
+            : (jumpPhase > 0 && jumpPhase < 0.5 ? -26 : jumpPhase >= 0.5 ? 16 : -20);
+        const rollZ = airborne ? extraTiltZ * 0.6 : (extraTiltZ + Math.sin(age * 2.2) * (runSpeed > 1.2 ? 6 : 2));
+        actor.visual.setRotationFromEuler(leanBackDeg + jumpPitch, 0, rollZ);
+
         if (rig) {
-            const frontSwing = airborne ? -44 : Math.sin(actor.walkAge * 2.2) * 34;
-            const backSwing = airborne ? 46 : -Math.sin(actor.walkAge * 2.2) * 34;
-            if (rig.legFL && isValid(rig.legFL, true)) rig.legFL.setRotationFromEuler(frontSwing, 0, 0);
-            if (rig.legFR && isValid(rig.legFR, true)) rig.legFR.setRotationFromEuler(airborne ? -40 : -frontSwing, 0, 0);
-            if (rig.legBL && isValid(rig.legBL, true)) rig.legBL.setRotationFromEuler(backSwing, 0, 0);
-            if (rig.legBR && isValid(rig.legBR, true)) rig.legBR.setRotationFromEuler(airborne ? 42 : -backSwing, 0, 0);
-            if (rig.tail && isValid(rig.tail, true)) rig.tail.setRotationFromEuler(airborne ? 32 : 18, Math.sin(actor.walkAge * 3) * 28, 0);
-            if (rig.head && isValid(rig.head, true)) rig.head.setRotationFromEuler(airborne ? -12 : Math.sin(actor.walkAge * 2) * 4, 0, 0);
+            const isMoving = runSpeed > 1.0;
+            const strideAmp = isMoving ? 44 : 10;
+            // 真实猫狗飞奔步态：前双爪略微错峰齐迈，后双腿同步反蹬！
+            const fl = airborne ? -54 : Math.sin(age * 2.4) * strideAmp;
+            const fr = airborne ? -48 : Math.sin(age * 2.4 + 0.45) * strideAmp;
+            const bl = airborne ? 54 : Math.sin(age * 2.4 + Math.PI) * (strideAmp + 4);
+            const br = airborne ? 48 : Math.sin(age * 2.4 + Math.PI + 0.45) * (strideAmp + 4);
+            if (rig.legFL && isValid(rig.legFL, true)) rig.legFL.setRotationFromEuler(fl, 0, 0);
+            if (rig.legFR && isValid(rig.legFR, true)) rig.legFR.setRotationFromEuler(fr, 0, 0);
+            if (rig.legBL && isValid(rig.legBL, true)) rig.legBL.setRotationFromEuler(bl, 0, 0);
+            if (rig.legBR && isValid(rig.legBR, true)) rig.legBR.setRotationFromEuler(br, 0, 0);
+            if (rig.tail && isValid(rig.tail, true)) {
+                const tailYaw = Math.sin(age * (mode === 'frisbee' ? 4.8 : 3.2)) * (mode === 'frisbee' ? 38 : 28);
+                rig.tail.setRotationFromEuler(airborne ? 34 : 20, tailYaw, 0);
+            }
+            if (rig.head && isValid(rig.head, true)) {
+                const headPitch = mode === 'frisbee' ? (airborne ? -28 : -22) : (airborne ? -14 : -4 + Math.sin(age * 2.4) * 5);
+                rig.head.setRotationFromEuler(headPitch, Math.sin(age * 1.6) * 6, -rollZ * 0.25);
+            }
+            const earFlop = airborne ? -18 : Math.sin(age * 4.4) * (isMoving ? 14 : 4);
+            if (rig.earL && isValid(rig.earL, true)) rig.earL.setRotationFromEuler(earFlop, 0, 5);
+            if (rig.earR && isValid(rig.earR, true)) rig.earR.setRotationFromEuler(earFlop, 0, -5);
             if (rig.shadow && isValid(rig.shadow, true)) {
-                const sScale = Math.max(0.45, 1 - jumpY * 0.14);
+                rig.shadow.active = true;
+                const sScale = Math.max(0.42, 1 - jumpY * 0.14);
                 rig.shadow.setPosition(0, 0.02, -0.02);
                 rig.shadow.setScale(sScale, 1, sScale);
             }
@@ -13304,6 +13433,7 @@ export class Main extends Component {
 
         let player3D: Actor | null = null;
         const rivals3D: Actor[] = [];
+        const swimRipples: Node[] = [];
         let rope3D: Node | null = null;
         let ribbon3D: Node | null = null;
         let boostRing3D: Node | null = null;
@@ -13314,9 +13444,14 @@ export class Main extends Component {
             const isSwim = sportId === 'swim';
             const lxL = this.sportPerspectiveLaneX(-1, startZ, isSwim);
             const lxR = this.sportPerspectiveLaneX(1, startZ, isSwim);
-            player3D = this.spawnSport3DPet(pet.id, 0, startZ, 180, true, pet);
-            rivals3D.push(this.spawnSport3DPet(r1, lxL, startZ, 180, false));
-            rivals3D.push(this.spawnSport3DPet(r2, lxR, startZ, 180, false));
+            player3D = this.spawnSport3DPet(pet.id, 0, startZ, 180, true, pet, isSwim);
+            rivals3D.push(this.spawnSport3DPet(r1, lxL, startZ, 180, false, undefined, isSwim));
+            rivals3D.push(this.spawnSport3DPet(r2, lxR, startZ, 180, false, undefined, isSwim));
+            if (isSwim) {
+                swimRipples.push(this.createSwimRipple3D(0, startZ, true));
+                swimRipples.push(this.createSwimRipple3D(lxL, startZ, false));
+                swimRipples.push(this.createSwimRipple3D(lxR, startZ, false));
+            }
             // 仅在冲刺/跨栏的真实黑白格终点线处（sprint: z=-0.5, hurdles: z=+0.55）立左右小红白终点旗柱！
             if (sportId === 'sprint' || sportId === 'hurdles') {
                 const finZ = sportId === 'hurdles' ? 0.55 : -0.5;
@@ -13333,14 +13468,19 @@ export class Main extends Component {
                 boostRing3D.active = false;
             }
         } else if (sportId === 'frisbee') {
-            // 3 个发光接盘金圈位于草坪中下方底线（z=+8.0），视野极其开阔！
+            // 3 个我方发光接盘金圈位于草坪中下方底线（z=+8.0），视野极其开阔！
             [-2.9, 0, 2.9].forEach(lx => {
                 this.shape(this.sportWorldRoot!, 'cylinder', '#FFE159', [lx, 0.04, 8.0], [1.85, 0.05, 1.85]);
                 this.shape(this.sportWorldRoot!, 'cylinder', '#76C96E', [lx, 0.06, 8.0], [1.45, 0.05, 1.45]);
             });
+            // 中场左右 AI 对手接盘区（淡蓝草坪圈 z=+4.4），AI 会主动冲刺起跳接天蓝色飞盘！
+            [-2.7, 2.7].forEach(ax => {
+                this.shape(this.sportWorldRoot!, 'cylinder', '#7CE0FF', [ax, 0.03, 4.4], [1.55, 0.04, 1.55]);
+                this.shape(this.sportWorldRoot!, 'cylinder', '#76C96E', [ax, 0.05, 4.4], [1.22, 0.04, 1.22]);
+            });
             player3D = this.spawnSport3DPet(pet.id, 0, 8.2, 180, true, pet);
-            rivals3D.push(this.spawnSport3DPet(r1, -3.6, 1.6, 155, false));
-            rivals3D.push(this.spawnSport3DPet(r2, 3.6, 1.6, -155, false));
+            rivals3D.push(this.spawnSport3DPet(r1, -2.7, 4.4, 180, false));
+            rivals3D.push(this.spawnSport3DPet(r2, 2.7, 4.4, 180, false));
         } else if (sportId === 'tug') {
             // 精准居中在庆典小镇沙土圆环正中（圆心 z=+4.6）：我方在底线 z=+7.0，对手在顶线 z=+2.2！
             player3D = this.spawnSport3DPet(pet.id, 0, 7.0, 180, true, pet);
@@ -13411,9 +13551,11 @@ export class Main extends Component {
             combo: 0, boostCharge: 0, boostTimer: 0,
             jumpPhase: 0, rivalJumpPhases: [0, 0], rivalNextHurdle: [0, 0], tripTimer: 0,
             holding: false, swimCharge: 0, swimCooldown: 0,
+            swimSplashTimer: 0, swimSurgeTimer: 0, swimChokeTimer: 0, swimRipples,
             tugPos: 0, rivalSurgeTimer: 2.8, rivalSurgeActive: false,
             hurdles: [], hurdleSpawnAt: 0.65,
             frisbees: [], frisbeeSpawnAt: 0.45,
+            aiFrisbees: [], aiFrisbeeSpawnAt: 0.35, aiFrisbeeScores: [0, 0], aiFrisbeeTargetX: [-2.7, 2.7],
             splashes: [],
             playerLane: 1,
             player3D, rivals3D, rope3D, ribbon3D, boostRing3D,
@@ -13549,18 +13691,25 @@ export class Main extends Component {
         if (m.sportId === 'swim' && wasHolding && m.swimCooldown <= 0) {
             if (m.swimCharge >= 60 && m.swimCharge <= 88) {
                 m.combo++;
+                m.swimSurgeTimer = 0.55;
                 const burst = (10.5 + m.powerRatio * 5.2) * (1 + Math.min(0.5, m.combo * 0.1));
                 m.playerDist = Math.min(100, m.playerDist + burst);
-                if (m.player3D) this.spawnSportSplash3D(0, 0.35, m.player3D.node.position.z + 0.5, '#E8FBFF', 6);
+                if (m.player3D) {
+                    this.spawnSportSplash3D(0, 0.25, m.player3D.node.position.z + 0.65, '#FFFFFF', 6);
+                    this.spawnSportSplash3D(0, 0.22, m.player3D.node.position.z + 0.45, '#8CEEFF', 5);
+                }
                 this.setSportFeedback(`🌊 涡轮水花冲刺！×${m.combo}`, '#1FA2C4');
                 SoundManager.playSfx('happy');
             } else if (m.swimCharge > 88) {
                 m.combo = 0;
+                m.swimChokeTimer = 0.45;
                 m.playerDist = Math.min(100, m.playerDist + 3.0);
+                if (m.player3D) this.spawnSportSplash3D(0, 0.25, m.player3D.node.position.z - 0.3, '#D8F8FF', 6);
                 this.setSportFeedback('💦 蓄力过头呛水啦！', '#D9534F');
             } else {
+                m.swimSurgeTimer = 0.25;
                 m.playerDist = Math.min(100, m.playerDist + 4.5 + m.powerRatio * 1.8);
-                if (m.player3D) this.spawnSportSplash3D(0, 0.3, m.player3D.node.position.z + 0.4, '#DFF8FF', 3);
+                if (m.player3D) this.spawnSportSplash3D(0, 0.22, m.player3D.node.position.z + 0.55, '#E8FBFF', 4);
                 this.setSportFeedback('💧 轻快划水！', '#4BA4D6');
             }
             m.swimCharge = 0;
@@ -13706,10 +13855,11 @@ export class Main extends Component {
             }
         } else if (m.sportId === 'frisbee') {
             if (m.jumpPhase > 0) {
-                m.jumpPhase += dt * 2.6;
+                m.jumpPhase += dt * 1.85;
                 if (m.jumpPhase >= 1) m.jumpPhase = 0;
             }
-            const jumpY = m.jumpPhase > 0 ? Math.sin(m.jumpPhase * Math.PI) * 1.9 : 0;
+            const jumpY = m.jumpPhase > 0 ? Math.sin(m.jumpPhase * Math.PI) * 3.1 : 0;
+            // 1) 我方橙金飞盘（落入底部 3 个金圈 z=+8.0）
             if (elapsed >= m.frisbeeSpawnAt && m.timeLeft > 1.2) {
                 m.frisbeeSpawnAt = elapsed + 0.95 + Math.random() * 0.35;
                 const lane = Math.floor(Math.random() * 3);
@@ -13729,19 +13879,91 @@ export class Main extends Component {
                 if (f.y < 0.15) { f.node.destroy(); m.combo = 0; return false; }
                 return true;
             });
+
+            // 2) AI 专属天蓝飞盘（落入中场左右草坪 z=+4.4），AI 主动奔跑转向 + 腾空跃起凌空叼盘！
+            if (elapsed >= m.aiFrisbeeSpawnAt && m.timeLeft > 1.2) {
+                m.aiFrisbeeSpawnAt = elapsed + 0.85 + Math.random() * 0.45;
+                const aiIdx = Math.random() < 0.5 ? 0 : 1;
+                const baseX = aiIdx === 0 ? -2.7 : 2.7;
+                const targetX = baseX + (Math.random() - 0.5) * 2.2;
+                const targetZ = 4.4;
+                const afn = new Node('3D-AI飞盘'); afn.layer = Layers.Enum.DEFAULT;
+                this.sportWorldRoot.addChild(afn);
+                afn.setPosition(targetX * 0.75, 5.6, -1.4);
+                this.shape(afn, 'cylinder', '#4CB5FF', [0, 0, 0], [1.15, 0.15, 1.15]);
+                this.shape(afn, 'cylinder', '#FFFFFF', [0, 0.08, 0], [0.64, 0.11, 0.64]);
+                m.aiFrisbees.push({
+                    aiIdx, targetX, targetZ, x: targetX * 0.75, y: 5.6, z: -1.4,
+                    speed: 3.1 + m.cupTier * 0.15, node: afn, caught: false, willCatch: Math.random() < 0.84,
+                });
+                m.aiFrisbeeTargetX[aiIdx] = targetX;
+            }
+            m.aiFrisbees = m.aiFrisbees.filter(f => {
+                if (f.caught || !isValid(f.node, true)) return false;
+                f.y -= f.speed * dt;
+                f.z = Math.min(f.targetZ, f.z + f.speed * 1.12 * dt);
+                f.x += (f.targetX - f.x) * Math.min(1, dt * 3.8);
+                f.node.setPosition(f.x, Math.max(0.12, f.y), f.z);
+                f.node.setRotationFromEuler(16, (elapsed * 460) % 360, 0);
+                const rv = m.rivals3D[f.aiIdx];
+                if (rv && isValid(rv.node, true)) {
+                    const distX = Math.abs(rv.node.position.x - f.x);
+                    if (f.y <= 2.4 && f.y >= 1.1 && distX < 1.15 && m.rivalJumpPhases[f.aiIdx] === 0) {
+                        m.rivalJumpPhases[f.aiIdx] = 0.001;
+                        this.spawnSportSplash3D(rv.node.position.x, 0.2, rv.node.position.z, '#A8ECFF', 3);
+                    }
+                    if (f.willCatch && f.y <= 1.75 && f.y >= 0.45 && distX < 1.05 && m.rivalJumpPhases[f.aiIdx] > 0.12) {
+                        f.caught = true;
+                        f.node.destroy();
+                        m.aiFrisbeeScores[f.aiIdx] += 55;
+                        this.spawnSportSplash3D(f.x, 1.4, f.z, '#7CE0FF', 6);
+                        return false;
+                    }
+                }
+                if (f.y < 0.15) { f.node.destroy(); return false; }
+                return true;
+            });
+
             if (m.player3D) {
                 const targetX = (m.playerLane - 1) * 2.9;
                 const cur = m.player3D.node.position;
-                m.player3D.node.setPosition(cur.x + (targetX - cur.x) * Math.min(1, dt * 15), 0, 8.2);
-                this.animateSport3DActor(m.player3D, dt, 3.2, jumpY);
+                const dx = targetX - cur.x;
+                const nx = cur.x + dx * Math.min(1, dt * 14);
+                m.player3D.node.setPosition(nx, 0, 8.2);
+                const yaw = 180 + Math.max(-34, Math.min(34, dx * 13));
+                m.player3D.node.setRotationFromEuler(0, yaw, 0);
+                const bankZ = Math.max(-18, Math.min(18, -dx * 6.5));
+                const moveSpd = Math.min(6.5, Math.abs(dx) * 3.8 + 0.6);
+                this.animateSport3DActor(m.player3D, dt, moveSpd, jumpY, 0, m.jumpPhase, 'frisbee', bankZ);
             }
-            m.rivals3D.forEach((rv, i) => this.animateSport3DActor(rv, dt, 1.2, Math.abs(Math.sin(elapsed * 4 + i)) * 0.35));
-            if (m.scoreLbl) m.scoreLbl.string = `得分 ${m.score} / 目标 ${m.targetScore}  ·  连击 ×${Math.max(1, m.combo)}`;
+            m.rivals3D.forEach((rv, i) => {
+                // 优先追逐自己名下最低的未接飞盘
+                const incoming = m.aiFrisbees.filter(f => !f.caught && f.aiIdx === i).sort((a, b) => a.y - b.y)[0];
+                if (incoming) m.aiFrisbeeTargetX[i] = incoming.targetX;
+                if (m.rivalJumpPhases[i] > 0) {
+                    m.rivalJumpPhases[i] += dt * 1.75;
+                    if (m.rivalJumpPhases[i] >= 1) m.rivalJumpPhases[i] = 0;
+                }
+                const rJump = m.rivalJumpPhases[i] > 0 ? Math.sin(m.rivalJumpPhases[i] * Math.PI) * 3.0 : 0;
+                const cur = rv.node.position;
+                const dx = m.aiFrisbeeTargetX[i] - cur.x;
+                const stepX = Math.max(-5.2 * dt, Math.min(5.2 * dt, dx));
+                rv.node.setPosition(cur.x + stepX, 0, 4.4);
+                const aiYaw = 180 + Math.max(-42, Math.min(42, dx * 18));
+                rv.node.setRotationFromEuler(0, aiYaw, 0);
+                const aiBank = Math.max(-16, Math.min(16, -dx * 7));
+                const aiSpd = Math.min(5.8, Math.abs(dx) * 3.5 + 0.5);
+                this.animateSport3DActor(rv, dt, aiSpd, rJump, 0, m.rivalJumpPhases[i], 'frisbee', aiBank);
+            });
+            const bestAiScore = Math.max(m.aiFrisbeeScores[0], m.aiFrisbeeScores[1]);
+            if (m.scoreLbl) m.scoreLbl.string = `我方 ${m.score}分 vs AI ${bestAiScore}分 · 目标 ${m.targetScore} (×${Math.max(1, m.combo)})`;
             if (m.timeLeft <= 0) {
                 this.finishSportMatch(m.score >= m.targetScore, m.score);
             }
         } else if (m.sportId === 'swim') {
             if (m.swimCooldown > 0) m.swimCooldown = Math.max(0, m.swimCooldown - dt);
+            if (m.swimSurgeTimer > 0) m.swimSurgeTimer = Math.max(0, m.swimSurgeTimer - dt);
+            if (m.swimChokeTimer > 0) m.swimChokeTimer = Math.max(0, m.swimChokeTimer - dt);
             if (m.holding && m.swimCooldown <= 0) {
                 m.swimCharge = Math.min(100, m.swimCharge + dt * 92);
             }
@@ -13749,17 +13971,44 @@ export class Main extends Component {
             m.playerDist = Math.min(100, m.playerDist + swimBase * dt);
             m.rivalDists[0] = Math.min(100, m.rivalDists[0] + baseRivalPace * 0.95 * dt);
             m.rivalDists[1] = Math.min(100, m.rivalDists[1] + baseRivalPace * 0.88 * dt);
-            // 从泳池底线 z=+7.8 游向泳池北岸 z=+0.35（触壁瞬间立刻结算！）
+            // 从泳池底线 z=+7.8 游向泳池北岸 z=+0.35（身体半潜水中 + 水面 3D 涟漪泡圈 + 持续尾流水花！）
             const pz = 7.8 - (m.playerDist / 100) * 7.45;
+            const pSubmergeY = m.swimChokeTimer > 0 ? -0.64 : m.holding ? -0.54 : m.swimSurgeTimer > 0 ? -0.36 : -0.46;
+            const pSwimPitch = m.swimChokeTimer > 0 ? 18 : m.swimSurgeTimer > 0 ? -12 : m.holding ? 8 : 0;
+            const pPaddleSpeed = m.swimSurgeTimer > 0 ? 7.8 : m.holding ? 2.4 : 4.2;
             if (m.player3D) {
-                m.player3D.node.setPosition(0, -0.25, pz);
-                this.animateSport3DActor(m.player3D, dt, 3.8, Math.sin(elapsed * 6) * 0.14);
+                m.player3D.node.setPosition(0, pSubmergeY, pz);
+                this.animateSport3DActor(m.player3D, dt, pPaddleSpeed, 0, pSwimPitch, 0, 'swim');
+            }
+            if (m.swimRipples[0] && isValid(m.swimRipples[0], true)) {
+                m.swimRipples[0].setPosition(0, 0.05, pz);
+                const rPulse = (m.swimSurgeTimer > 0 ? 1.24 : 1.0) + Math.sin(elapsed * 7.5) * 0.11;
+                m.swimRipples[0].setScale(rPulse, 1, rPulse * 1.06);
             }
             m.rivals3D.forEach((rv, i) => {
                 const rz = 7.8 - (m.rivalDists[i] / 100) * 7.45;
-                rv.node.setPosition(this.sportPerspectiveLaneX(i === 0 ? -1 : 1, rz, true), -0.25, rz);
-                this.animateSport3DActor(rv, dt, 3.2, Math.sin(elapsed * 5.5 + i) * 0.12);
+                const rx = this.sportPerspectiveLaneX(i === 0 ? -1 : 1, rz, true);
+                rv.node.setPosition(rx, -0.46, rz);
+                this.animateSport3DActor(rv, dt, 3.8 + i * 0.3, 0, 0, 0, 'swim');
+                const rp = m.swimRipples[i + 1];
+                if (rp && isValid(rp, true)) {
+                    rp.setPosition(rx, 0.05, rz);
+                    const s = 1.0 + Math.sin(elapsed * 7.0 + (i + 1) * 2.1) * 0.10;
+                    rp.setScale(s, 1, s * 1.06);
+                }
             });
+            // 持续生成狗刨水花与池面白色尾流泡泡！
+            m.swimSplashTimer += dt;
+            if (m.swimSplashTimer >= 0.16) {
+                m.swimSplashTimer = 0;
+                if (m.player3D) {
+                    this.spawnSportSplash3D((Math.random() - 0.5) * 0.5, 0.12, pz + 0.65, '#FFFFFF', m.swimSurgeTimer > 0 ? 3 : 2);
+                }
+                m.rivals3D.forEach((rv) => {
+                    const p = rv.node.position;
+                    this.spawnSportSplash3D(p.x + (Math.random() - 0.5) * 0.4, 0.12, p.z + 0.65, '#E4FAFF', 1);
+                });
+            }
             if (m.gaugeFill) {
                 m.gaugeFill.clear();
                 const inGreen = m.swimCharge >= 60 && m.swimCharge <= 88;
@@ -13788,11 +14037,11 @@ export class Main extends Component {
             if (m.ribbon3D) m.ribbon3D.setPosition(0, 0, m.tugPos);
             if (m.player3D) {
                 m.player3D.node.setPosition(0, 0, 7.0 + m.tugPos * 0.35);
-                this.animateSport3DActor(m.player3D, dt, m.holding ? 1.2 : 4.2, 0, m.holding ? -18 : -10);
+                this.animateSport3DActor(m.player3D, dt, m.holding ? 2.4 : 4.8, 0, m.holding ? -28 : -18, 0, 'tug');
             }
             if (m.rivals3D[0]) {
                 m.rivals3D[0].node.setPosition(0, 0, 2.2 + m.tugPos * 0.35);
-                this.animateSport3DActor(m.rivals3D[0], dt, m.rivalSurgeActive ? 5.5 : 2.2, 0, m.rivalSurgeActive ? -20 : -8);
+                this.animateSport3DActor(m.rivals3D[0], dt, m.rivalSurgeActive ? 6.2 : 2.8, 0, m.rivalSurgeActive ? -30 : -16, 0, 'tug');
             }
             if (m.scoreLbl) m.scoreLbl.string = m.tugPos >= 0 ? `我方占优 ${Math.round(m.tugPos / 0.026)}%` : `对手领先 ${Math.round(-m.tugPos / 0.026)}%`;
             if (m.tugPos >= 2.4 || m.tugPos <= -2.4 || m.timeLeft <= 0) {
