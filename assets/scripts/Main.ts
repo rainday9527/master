@@ -12400,30 +12400,43 @@ export class Main extends Component {
 
     private applyDayNightVisuals() {
         const b = this.nightBlend;
-        // 只染真实背景美术，正文、按钮和货币栏保持原色。
+        // 只染真实背景美术与庭院家具，正文、按钮和货币栏保持原色，避免夜间界面发黑发脏。
         const tint = (node: Node | null | undefined, indoor = false) => {
             if (!node || !isValid(node, true)) return;
             const sprite = node.getComponent(Sprite);
             if (sprite) sprite.color = new Color(
-                Math.round(255 - b * (indoor ? 55 : 148)),
                 Math.round(255 - b * (indoor ? 48 : 132)),
-                Math.round(255 - b * (indoor ? 22 : 76)), 255);
+                Math.round(255 - b * (indoor ? 42 : 116)),
+                Math.round(255 - b * (indoor ? 18 : 66)), 255);
         };
-        tint(this.recruitBackground);
-        tint(this.sheet?.getChildByName('图鉴正式大底板'));
+        tint(this.recruitBackground, true);
+        tint(this.sheet?.getChildByName('图鉴正式大底板'), true);
         tint(this.sheet?.getChildByName('宠物主页底板'), true);
-        this.advBgContainer?.children.forEach(n => tint(n));
+        tint(this.sportBgNode, true);
+        this.advBgContainer?.children.forEach(n => tint(n, false));
         if (this.backgroundSprite && isValid(this.backgroundSprite.node, true)) {
-            const r = Math.round(255 - b * 148);
-            const g = Math.round(255 - b * 132);
-            const bl = Math.round(255 - b * 76);
+            const r = Math.round(255 - b * 132);
+            const g = Math.round(255 - b * 116);
+            const bl = Math.round(255 - b * 66);
             this.backgroundSprite.color = new Color(r, g, bl, 255);
         }
+        // 同步轻染庭院 3D 家具贴图材质，避免夜晚草地变暗时家具发白刺眼
+        if (this.materials && this.materials.size > 0 && typeof Color === 'function') {
+            const furnColor = new Color(
+                Math.round(255 - b * 76),
+                Math.round(255 - b * 68),
+                Math.round(255 - b * 38),
+                255,
+            );
+            this.materials.forEach((mat, key) => {
+                if (key.startsWith('furn:mat:')) mat.setProperty('mainColor', furnColor);
+            });
+        }
         if (this.sunLight && isValid(this.sunLight, true)) {
-            this.sunLight.illuminance = 42000 - b * 22000;
+            this.sunLight.illuminance = 42000 - b * 20000;
             this.sunLight.color = new Color(
-                Math.round(255 - b * 70),
-                Math.round(242 - b * 34),
+                Math.round(255 - b * 64),
+                Math.round(242 - b * 30),
                 Math.round(219 + b * 36),
                 255,
             );
@@ -12916,6 +12929,7 @@ export class Main extends Component {
                 }
             });
         }
+        this.applyDayNightVisuals();
     }
 
     private clearSportArena3D() {
@@ -13233,12 +13247,14 @@ export class Main extends Component {
             player3D = this.spawnSport3DPet(pet.id, 0, startZ, 180, true, pet);
             rivals3D.push(this.spawnSport3DPet(r1, lxL, startZ, 180, false));
             rivals3D.push(this.spawnSport3DPet(r2, lxR, startZ, 180, false));
-            // 仅在冲刺/跨栏的真实终点黑白格线处（z=-1.0）立左右小红白终点旗柱（不再漂浮在看台上！）
+            // 仅在冲刺/跨栏的真实黑白格终点线处（sprint: z=-0.5, hurdles: z=+0.55）立左右小红白终点旗柱！
             if (sportId === 'sprint' || sportId === 'hurdles') {
-                this.shape(this.sportWorldRoot, 'cylinder', '#E84D3D', [-2.85, 0.85, -1.0], [0.16, 1.7, 0.16]);
-                this.shape(this.sportWorldRoot, 'cylinder', '#E84D3D', [2.85, 0.85, -1.0], [0.16, 1.7, 0.16]);
-                this.shape(this.sportWorldRoot, 'box', '#FFE054', [-2.85, 1.75, -1.0], [0.36, 0.24, 0.12]);
-                this.shape(this.sportWorldRoot, 'box', '#FFE054', [2.85, 1.75, -1.0], [0.36, 0.24, 0.12]);
+                const finZ = sportId === 'hurdles' ? 0.55 : -0.5;
+                const postX = sportId === 'hurdles' ? 3.25 : 2.95;
+                this.shape(this.sportWorldRoot, 'cylinder', '#E84D3D', [-postX, 0.85, finZ], [0.16, 1.7, 0.16]);
+                this.shape(this.sportWorldRoot, 'cylinder', '#E84D3D', [postX, 0.85, finZ], [0.16, 1.7, 0.16]);
+                this.shape(this.sportWorldRoot, 'box', '#FFE054', [-postX, 1.75, finZ], [0.36, 0.24, 0.12]);
+                this.shape(this.sportWorldRoot, 'box', '#FFE054', [postX, 1.75, finZ], [0.36, 0.24, 0.12]);
             }
             if (sportId === 'sprint') {
                 boostRing3D = new Node('爆气金环3D'); boostRing3D.layer = Layers.Enum.DEFAULT;
@@ -13334,21 +13350,27 @@ export class Main extends Component {
             timerLbl, scoreLbl, feedbackLbl, feedbackUntil: 0,
             gaugeFill, warnLbl,
         };
-        // 跨栏赛：在跑道中道起跑线与终点黑白格之间固定布置 5 座精致 3D 木质跨栏（绝无共面闪烁，玩家真实一路跃过 5 座栏杆冲线！）
+        // 跨栏赛：在全部三条赛道（左 AI、中玩家、右 AI）起跑线与终点黑白格（z=+0.55）之间各布置 5 座精致 3D 木质跨栏！
         if (sportId === 'hurdles' && this.sportWorldRoot) {
-            for (const hz of [6.2, 4.9, 3.6, 2.3, 1.0]) {
-                const hn = new Node('3D固定跨栏'); hn.layer = Layers.Enum.DEFAULT;
-                this.sportWorldRoot.addChild(hn);
-                hn.setPosition(0, 0, hz);
-                this.shape(hn, 'box', '#8F562A', [-0.96, 0.52, 0], [0.14, 1.04, 0.14]);
-                this.shape(hn, 'box', '#8F562A', [0.96, 0.52, 0], [0.14, 1.04, 0.14]);
-                this.shape(hn, 'box', '#EE7B34', [0, 0.92, 0], [1.96, 0.30, 0.18]);
-                // 白色条纹略厚且略高，彻底杜绝 WebGL Z-fighting 闪烁！
-                this.shape(hn, 'box', '#FFFDF5', [-0.48, 0.92, 0], [0.28, 0.34, 0.24]);
-                this.shape(hn, 'box', '#FFFDF5', [0.48, 0.92, 0], [0.28, 0.34, 0.24]);
-                // 栏前起跳金线提示
-                this.shape(hn, 'box', '#FFE259', [0, 0.03, 0.85], [1.65, 0.03, 0.16]);
-                this.sportMatch.hurdles.push({ z: hz, node: hn, cleared: false, hit: false });
+            const hurdleZs = [6.3, 5.1, 3.9, 2.7, 1.5];
+            for (const hz of hurdleZs) {
+                for (const lane of [-1, 0, 1] as const) {
+                    const lx = this.sportPerspectiveLaneX(lane, hz, false);
+                    const hw = lane === 0 ? 1.88 : 1.56;
+                    const hn = new Node('3D固定跨栏-' + lane); hn.layer = Layers.Enum.DEFAULT;
+                    this.sportWorldRoot.addChild(hn);
+                    hn.setPosition(lx, 0, hz);
+                    this.shape(hn, 'box', '#8F562A', [-hw / 2, 0.50, 0], [0.13, 1.0, 0.13]);
+                    this.shape(hn, 'box', '#8F562A', [hw / 2, 0.50, 0], [0.13, 1.0, 0.13]);
+                    this.shape(hn, 'box', '#EE7B34', [0, 0.88, 0], [hw, 0.28, 0.18]);
+                    // 白色条纹略厚且略高，彻底杜绝 WebGL Z-fighting 闪烁
+                    this.shape(hn, 'box', '#FFFDF5', [-hw * 0.24, 0.88, 0], [0.24, 0.32, 0.24]);
+                    this.shape(hn, 'box', '#FFFDF5', [hw * 0.24, 0.88, 0], [0.24, 0.32, 0.24]);
+                    if (lane === 0) {
+                        this.shape(hn, 'box', '#FFE259', [0, 0.03, 0.72], [1.55, 0.03, 0.14]);
+                        this.sportMatch.hurdles.push({ z: hz, node: hn, cleared: false, hit: false });
+                    }
+                }
             }
         }
 
@@ -13423,9 +13445,9 @@ export class Main extends Component {
         } else if (m.sportId === 'hurdles') {
             if (m.jumpPhase > 0) return;
             m.jumpPhase = 0.001;
-            // 玩家真实沿跑道往前冲刺（pz = 7.8 → -1.0），在跨栏前黄金区间起跳即可完美跃栏加速！
-            const pz = 7.8 - (m.playerDist / 100) * 8.8;
-            const target = m.hurdles.find(h => !h.cleared && !h.hit && (pz - h.z) >= -0.15 && (pz - h.z) <= 1.65);
+            // 玩家真实沿跑道往前冲刺（pz = 7.8 → +0.55 黑白格终点线），在跨栏前黄金区间起跳即可完美跃栏加速！
+            const pz = 7.8 - (m.playerDist / 100) * 7.25;
+            const target = m.hurdles.find(h => !h.cleared && !h.hit && (pz - h.z) >= -0.15 && (pz - h.z) <= 1.35);
             if (target) {
                 target.cleared = true;
                 m.combo++;
@@ -13524,8 +13546,8 @@ export class Main extends Component {
             m.playerDist = Math.min(100, m.playerDist + pRun * dt);
             m.rivalDists[0] = Math.min(100, m.rivalDists[0] + baseRivalPace * dt);
             m.rivalDists[1] = Math.min(100, m.rivalDists[1] + baseRivalPace * 0.94 * dt);
-            // 从底部起跑底线 z=+7.8 一路狂奔到顶部黑白终点线 z=-1.0！
-            const pz = 7.8 - (m.playerDist / 100) * 8.8;
+            // 从底部起跑底线 z=+7.8 一路狂奔到顶部黑白终点线 z=-0.5（触线瞬间立刻结算！）
+            const pz = 7.8 - (m.playerDist / 100) * 8.3;
             if (m.player3D) {
                 m.player3D.node.setPosition(0, 0, pz);
                 this.animateSport3DActor(m.player3D, dt, pRun * 1.4);
@@ -13535,7 +13557,7 @@ export class Main extends Component {
                 if (m.boostTimer > 0) m.boostRing3D.setPosition(0, 0.08, pz);
             }
             m.rivals3D.forEach((rv, i) => {
-                const rz = 7.8 - (m.rivalDists[i] / 100) * 8.8;
+                const rz = 7.8 - (m.rivalDists[i] / 100) * 8.3;
                 rv.node.setPosition(this.sportPerspectiveLaneX(i === 0 ? -1 : 1, rz, false), 0, rz);
                 this.animateSport3DActor(rv, dt, baseRivalPace * 0.8);
             });
@@ -13563,17 +13585,25 @@ export class Main extends Component {
                 if (m.jumpPhase >= 1) m.jumpPhase = 0;
             }
             const jumpY = m.jumpPhase > 0 ? Math.sin(m.jumpPhase * Math.PI) * 2.3 : 0;
-            // 玩家 3D 萌宠真实从底线 z=+7.8 一路跨过 5 座固定 3D 栏杆冲到顶部终点线 z=-1.0！
-            const pz = 7.8 - (m.playerDist / 100) * 8.8;
+            // 玩家与 2 名 AI 3D 萌宠均从底线 z=+7.8 精准冲至森林黑白格终点线 z=+0.55（一撞终点线立刻结算，绝不拖延！）
+            const pz = 7.8 - (m.playerDist / 100) * 7.25;
             if (m.player3D) {
                 m.player3D.node.setPosition(0, 0, pz);
                 this.animateSport3DActor(m.player3D, dt, runSpeed, jumpY);
             }
+            const hurdleZs = [6.3, 5.1, 3.9, 2.7, 1.5];
             m.rivals3D.forEach((rv, i) => {
-                const rz = 7.8 - (m.rivalDists[i] / 100) * 8.8;
+                const rz = 7.8 - (m.rivalDists[i] / 100) * 7.25;
                 rv.node.setPosition(this.sportPerspectiveLaneX(i === 0 ? -1 : 1, rz, false), 0, rz);
-                const rJump = Math.sin((elapsed * 2.2 + i) % Math.PI) > 0.85 ? 1.2 : 0;
-                this.animateSport3DActor(rv, dt, baseRivalPace * 0.75, rJump);
+                // AI 对手接近各自赛道的每座 3D 跨栏时真实腾空跃栏！
+                let rJump = 0;
+                for (const hz of hurdleZs) {
+                    const diff = Math.abs(rz - hz);
+                    if (diff < 0.65) {
+                        rJump = Math.max(rJump, Math.cos((diff / 0.65) * Math.PI * 0.5) * 2.1);
+                    }
+                }
+                this.animateSport3DActor(rv, dt, baseRivalPace * 0.78, rJump);
             });
             // 检测玩家是否撞上未跃过的固定栏杆（绝不瞬移、绝不闪烁！）
             for (const h of m.hurdles) {
@@ -13640,14 +13670,14 @@ export class Main extends Component {
             m.playerDist = Math.min(100, m.playerDist + swimBase * dt);
             m.rivalDists[0] = Math.min(100, m.rivalDists[0] + baseRivalPace * 0.95 * dt);
             m.rivalDists[1] = Math.min(100, m.rivalDists[1] + baseRivalPace * 0.88 * dt);
-            // 从泳池底线 z=+7.8 游向泳池北岸 z=-0.2，左右 AI 精准居中在两侧泳道水中，绝不压浮标绳！
-            const pz = 7.8 - (m.playerDist / 100) * 8.0;
+            // 从泳池底线 z=+7.8 游向泳池北岸 z=+0.35（触壁瞬间立刻结算！）
+            const pz = 7.8 - (m.playerDist / 100) * 7.45;
             if (m.player3D) {
                 m.player3D.node.setPosition(0, -0.25, pz);
                 this.animateSport3DActor(m.player3D, dt, 3.8, Math.sin(elapsed * 6) * 0.14);
             }
             m.rivals3D.forEach((rv, i) => {
-                const rz = 7.8 - (m.rivalDists[i] / 100) * 8.0;
+                const rz = 7.8 - (m.rivalDists[i] / 100) * 7.45;
                 rv.node.setPosition(this.sportPerspectiveLaneX(i === 0 ? -1 : 1, rz, true), -0.25, rz);
                 this.animateSport3DActor(rv, dt, 3.2, Math.sin(elapsed * 5.5 + i) * 0.12);
             });
