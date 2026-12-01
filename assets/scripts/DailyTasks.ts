@@ -180,7 +180,9 @@ export type AchievementId =
     | 'strayAdopt'
     | 'level'
     | 'yardBonus'
-    | 'nightGuard';
+    | 'nightGuard'
+    | 'sportPlay'
+    | 'sportWin';
 
 export interface AchievementDef {
     id: AchievementId;
@@ -217,6 +219,8 @@ export const ACHIEVEMENTS: readonly AchievementDef[] = [
     { id: 'star', title: '星级培育师', verb: '累计伙伴升星', icon: 'star', targets: MID_FREQ_TARGETS, gems: TIER_GEMS },
     { id: 'strayAdopt', title: '爱心救助站', verb: '累计领养流浪伙伴', icon: 'recruit', targets: STRAY_TARGETS, gems: TIER_GEMS },
     { id: 'nightGuard', title: '深夜守护神', verb: '累计驱赶偷宠贼', icon: 'heal', targets: STRAY_TARGETS, gems: TIER_GEMS },
+    { id: 'sportPlay', title: '运动小健将', verb: '累计参加训练营比赛', icon: 'play', targets: MID_FREQ_TARGETS, gems: TIER_GEMS },
+    { id: 'sportWin', title: '运动会冠军', verb: '累计运动会夺冠', icon: 'star', targets: MID_FREQ_TARGETS, gems: TIER_GEMS },
 ];
 
 export function newAchievements(): AchievementState {

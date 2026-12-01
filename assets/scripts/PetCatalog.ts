@@ -212,11 +212,15 @@ export const PET_BREEDS: BreedDefinition[] = [
     { id: 17, name: '微笑萨摩耶', speciesTitle: '纯白微笑萨摩耶', kind: 'dog', skin: 'dog_samoye', rarity: 'SSSR', unlockGems: 160, defaultTrait: 'gentle', color: '#FEFCF9', accent: '#F2C6B8', cost: 150, bio: '自带治愈微笑天使光环的雪白萨摩耶，一眼融化所有烦恼。' },
 ];
 
-// 6 阶 × 5 星 = 最高 30 星：每满 5 星进阶下一颜色/皇冠图标（5★金星、10★蓝星、15★紫星、20★粉星、25★金冠、30★羽翼皇冠）。
-export const MAX_PET_STAR = 30;
+// 12 阶 × 5 星 = 最高 60 星：超长线宠物养成深度（1~30星：金/蓝/紫/粉/金冠/羽翼；31~60星：星钻/赤焰/碧玉/虹光/圣曜/至高神冠）。
+export const MAX_PET_STAR = 60;
 
 export function starTier(star: number): number {
     return Math.max(1, Math.min(6, Math.ceil(Math.max(1, Math.floor(star)) / 5)));
+}
+
+export function starGrandTier(star: number): number {
+    return Math.max(1, Math.min(12, Math.ceil(Math.max(1, Math.floor(star)) / 5)));
 }
 
 export interface StarRequirement {
@@ -226,12 +230,18 @@ export interface StarRequirement {
 }
 
 const TIER_COPIES: readonly (readonly number[])[] = [
-    [1, 2, 2, 3],          // 1→2, 2→3, 3→4, 4→5（金星阶）
-    [2, 2, 3, 3, 4],       // 5→6..9→10（蓝星阶）
-    [3, 3, 4, 4, 5],       // 10→11..14→15（紫星阶）
-    [4, 4, 5, 5, 6],       // 15→16..19→20（粉星阶）
-    [5, 5, 6, 6, 8],       // 20→21..24→25（金冠阶）
-    [6, 6, 8, 8, 10],      // 25→26..29→30（羽翼皇冠阶）
+    [1, 2, 2, 3],          // 1→5（金星阶）
+    [2, 2, 3, 3, 4],       // 6→10（蓝星阶）
+    [3, 3, 4, 4, 5],       // 11→15（紫星阶）
+    [4, 4, 5, 5, 6],       // 16→20（粉星阶）
+    [5, 5, 6, 6, 8],       // 21→25（金冠阶）
+    [6, 6, 8, 8, 10],      // 26→30（羽翼皇冠阶）
+    [8, 8, 10, 10, 12],    // 31→35（星钻阶）
+    [10, 10, 12, 12, 14],  // 36→40（赤焰阶）
+    [12, 12, 14, 14, 16],  // 41→45（碧玉阶）
+    [14, 14, 16, 16, 18],  // 46→50（虹光阶）
+    [16, 16, 18, 18, 22],  // 51→55（圣曜阶）
+    [18, 20, 22, 24, 28],  // 56→60（至高神冠阶）
 ];
 const TIER_COINS: readonly (readonly number[])[] = [
     [100, 200, 320, 480],
@@ -240,6 +250,12 @@ const TIER_COINS: readonly (readonly number[])[] = [
     [3400, 3900, 4400, 5000, 5800],
     [6600, 7500, 8500, 9600, 11000],
     [12500, 14000, 16000, 18000, 22000],
+    [26000, 30000, 35000, 40000, 46000],
+    [52000, 58000, 65000, 72000, 82000],
+    [92000, 102000, 114000, 128000, 145000],
+    [160000, 180000, 200000, 225000, 255000],
+    [285000, 320000, 360000, 400000, 450000],
+    [500000, 560000, 640000, 720000, 880000],
 ];
 
 export const STAR_REQUIREMENTS: Record<number, StarRequirement> = (() => {
