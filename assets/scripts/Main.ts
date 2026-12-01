@@ -12305,58 +12305,88 @@ export class Main extends Component {
     private playNightFireworks() {
         this.clearNightEffects();
         if (this.appHidden || !isValid(this.ui, true)) return;
-        // 只绘制庭院中部；六个节点复用，所有阶段由活动时钟驱动，无异步排程。
-        const root = this.uiNode(this.ui, '庭院烟花', 0, 40, 580, 740);
+        // 覆盖庭院夜空的大尺寸烟花容器；节点复用，所有阶段由活动时钟驱动，无异步排程。
+        const root = this.uiNode(this.ui, '庭院烟花', 0, 20, 1020, 1320);
         const fx: NonNullable<Main['nightEffect']> = { node: root, age: 0, blooms: [], sparks: [] };
-        const kinds = ['chrysanthemum', 'ring', 'willow', 'ring', 'chrysanthemum'] as const;
-        const gold = new Color(255, 206, 110, 255);
+        const kinds = ['chrysanthemum', 'ring', 'willow', 'ring', 'chrysanthemum', 'willow'] as const;
+        const gold = new Color(255, 214, 118, 255);
         const palettes = [
-            { main: '#FF91BA', light: '#FFB8D9', dark: '#FF5A8F' }, // 粉
-            { main: '#8CE8FF', light: '#B9F0FF', dark: '#4AC9FF' }, // 蓝
-            { main: '#FFD47D', light: '#FFE5B5', dark: '#FFC23D' }, // 金
-            { main: '#BCA2FF', light: '#D9C4FF', dark: '#8B6FFF' }, // 紫
-            { main: '#FFB18C', light: '#FFCFAA', dark: '#FF8855' }  // 橙
+            { main: '#FF85B3', light: '#FFC2DC', dark: '#FF4785' }, // 樱粉
+            { main: '#7EE8FF', light: '#C2F4FF', dark: '#38C4FF' }, // 冰蓝
+            { main: '#FFD46B', light: '#FFECB8', dark: '#FFB726' }, // 鎏金
+            { main: '#C4A3FF', light: '#E3D1FF', dark: '#8E66FF' }, // 霓紫
+            { main: '#FFA97A', light: '#FFD4B8', dark: '#FF7838' }, // 暖橙
+            { main: '#FF96C2', light: '#FFE6A8', dark: '#FF5E7E' }, // 压轴金粉
         ];
-        for (let bloom = 0; bloom < 5; bloom++) {
-            const n = this.uiNode(root, '烟花画层-' + bloom, 0, 0, 580, 740);
+        const starts = [0, 0.52, 1.12, 1.82, 2.22, 2.75];
+        const xs = [-255, 240, -25, -235, 245, 5];
+        const ys = [195, 365, 290, 455, 215, 390];
+        for (let bloom = 0; bloom < 6; bloom++) {
+            const n = this.uiNode(root, '烟花画层-' + bloom, 0, 0, 1020, 1320);
             const palette = palettes[bloom];
             const color = this.color(palette.main);
             const colorLight = this.color(palette.light);
             const colorDark = this.color(palette.dark);
-            fx.blooms.push({ g: n.addComponent(Graphics), start: [0, 0.78, 1.62, 2.9, 3.08][bloom],
-                x: [-125, 115, -50, -125, 125][bloom], y: [185, 295, 235, 330, 190][bloom],
-                kind: kinds[bloom], color, phase: Math.random() * 0.3 });
-            // 主层 (28)、金层 (16)、次层 (12) + 上升尾迹 (20) + 爆炸闪烁 (14)
+            const isFinale = bloom === 5;
+            const scaleBoost = isFinale ? 1.18 : 1.0;
+            fx.blooms.push({
+                g: n.addComponent(Graphics),
+                start: starts[bloom],
+                x: xs[bloom],
+                y: ys[bloom],
+                kind: kinds[bloom],
+                color,
+                phase: Math.random() * 0.4,
+            });
+            // 5 层饱满粒子：主瓣 (36)、金丝流苏 (22)、二次子烟花 (16)、升空火星尾迹 (22)、核心爆闪 (18)
             for (const layer of ['main', 'gold', 'secondary', 'trail', 'burst'] as const) {
                 let count = 0, baseSpeed = 0, baseLife = 0, baseDelay = 0, particleColor = color;
                 if (layer === 'main') {
-                    count = 28; baseSpeed = 170; baseLife = kinds[bloom] === 'willow' ? 2.15 : 1.55; baseDelay = 0;
+                    count = isFinale ? 42 : 36;
+                    baseSpeed = 325 * scaleBoost;
+                    baseLife = kinds[bloom] === 'willow' ? 2.25 : 1.68;
+                    baseDelay = 0;
                 } else if (layer === 'gold') {
-                    count = 16; baseSpeed = 90; baseLife = 2.35; baseDelay = 0.12; particleColor = gold;
+                    count = isFinale ? 26 : 22;
+                    baseSpeed = 195 * scaleBoost;
+                    baseLife = 2.45;
+                    baseDelay = 0.1;
+                    particleColor = gold;
                 } else if (layer === 'secondary') {
-                    count = 12; baseSpeed = 48; baseLife = 0.85; baseDelay = 0.86;
+                    count = 16;
+                    baseSpeed = 108 * scaleBoost;
+                    baseLife = 0.98;
+                    baseDelay = 0.78;
                 } else if (layer === 'trail') {
-                    // 上升尾迹：慢速上升，衰退快
-                    count = 20; baseSpeed = 25; baseLife = 0.65; baseDelay = -0.15; particleColor = colorLight;
+                    count = 22;
+                    baseSpeed = 42;
+                    baseLife = 0.62;
+                    baseDelay = 0;
+                    particleColor = colorLight;
                 } else if (layer === 'burst') {
-                    // 爆炸闪烁：快速消散，早期很亮
-                    count = 14; baseSpeed = 220; baseLife = 0.95; baseDelay = 0.72; particleColor = colorDark;
+                    count = 18;
+                    baseSpeed = 395 * scaleBoost;
+                    baseLife = 1.05;
+                    baseDelay = 0;
+                    particleColor = colorDark;
                 }
                 for (let i = 0; i < count; i++) {
-                    const baseAngle = layer === 'trail' ? Math.PI / 2 + (Math.random() - 0.5) * 0.4 : i / count * Math.PI * 2 + bloom * 0.37;
-                    let speed = baseSpeed + (Math.random() - 0.5) * (layer === 'burst' ? 60 : 20);
-                    if (layer === 'main') speed += (i % 3) * 13;
-                    else if (layer === 'gold') speed += (i % 4) * 18;
-                    else if (layer === 'secondary') speed += (i % 3) * 8;
+                    const baseAngle = layer === 'trail'
+                        ? (i / count)
+                        : (i / count) * Math.PI * 2 + bloom * 0.37;
+                    let speed = baseSpeed + (Math.random() - 0.5) * (layer === 'burst' ? 95 : 36);
+                    if (layer === 'main') speed += (i % 3) * 24;
+                    else if (layer === 'gold') speed += (i % 4) * 28;
+                    else if (layer === 'secondary') speed += (i % 3) * 16;
 
                     fx.sparks.push({
                         bloom, layer,
                         angle: baseAngle,
-                        speed: Math.max(5, speed),
-                        life: baseLife + (Math.random() - 0.5) * 0.2,
-                        delay: baseDelay,
+                        speed: Math.max(8, speed),
+                        life: baseLife + (Math.random() - 0.5) * 0.22,
+                        delay: layer === 'trail' ? (i / count) * 0.58 : baseDelay,
                         color: particleColor,
-                        size: layer === 'burst' ? 2 : layer === 'trail' ? 1.6 : 0
+                        size: isFinale ? 1.15 : 1.0,
                     });
                 }
             }
@@ -12370,109 +12400,133 @@ export class Main extends Component {
         if (!fx) return;
         if (this.appHidden || this.page !== 'home' || !isValid(fx.node, true)) { this.clearNightEffects(); return; }
         fx.age += dt;
-        if (fx.age >= 6.5) { this.clearNightEffects(); return; }
+        if (fx.age >= 6.6) { this.clearNightEffects(); return; }
+        const launchTime = 0.68;
+        const launchY = -340;
+        const white = new Color(255, 250, 224, 255);
         for (const b of fx.blooms) {
             const g = b.g, age = fx.age - b.start;
             g.clear();
             if (age < 0) continue;
             const dot = (x: number, y: number, r: number, color: Color, alpha: number) => {
-                if (Math.abs(x) + r > 278 || y + r > 530 || y - r < -205) return;
-                g.fillColor = new Color(color.r, color.g, color.b, Math.round(alpha));
+                if (Math.abs(x) + r > 495 || y + r > 660 || y - r < -420) return;
+                g.fillColor = new Color(color.r, color.g, color.b, Math.round(Math.max(0, Math.min(255, alpha))));
                 g.circle(x, y, r); g.fill();
             };
-            const white = new Color(255, 249, 219, 255);
-            if (age < 0.72) {
-                // 上升轨迹，发射头保持单独亮核。
-                for (let j = 9; j >= 0; j--) {
-                    const p = Math.max(0, (age - j * 0.022) / 0.72);
-                    const x = b.x + 38 * Math.sin(p * Math.PI + b.phase) * (1 - p);
-                    const y = -185 + (b.y + 185) * (1 - Math.pow(1 - p, 1.45));
-                    dot(x, y, j === 0 ? 6 : 3.3 * (1 - j / 11), j === 0 ? white : b.color, 255 * (1 - j / 11));
-                    if (j === 0) dot(x, y, 12, b.color, 45);
+            if (age < launchTime) {
+                // 升空彗尾轨迹，带外层柔光与亮白火头
+                for (let j = 11; j >= 0; j--) {
+                    const p = Math.max(0, (age - j * 0.02) / launchTime);
+                    const x = b.x + 54 * Math.sin(p * Math.PI + b.phase) * (1 - p);
+                    const y = launchY + (b.y - launchY) * (1 - Math.pow(1 - p, 1.48));
+                    const k = 1 - j / 13;
+                    dot(x, y, j === 0 ? 9.5 : 5.4 * k, j === 0 ? white : b.color, 255 * k);
+                    if (j === 0) {
+                        dot(x, y, 22, b.color, 72);
+                        dot(x, y, 38, b.color, 28);
+                    }
                 }
                 continue;
             }
-            const t = age - 0.72;
-            if (t < 0.18) {
-                dot(b.x, b.y, 12 + t * 150, b.color, 100 * (1 - t / 0.18));
-                dot(b.x, b.y, 9 * (1 - t / 0.18) + 2, white, 255 * (1 - t / 0.18));
+            const t = age - launchTime;
+            // 绽放瞬间大气光晕 + 冲击光环 + 亮白核
+            if (t < 0.32) {
+                const p = t / 0.32;
+                const inv = 1 - p;
+                dot(b.x, b.y, 44 + t * 480, b.color, 68 * inv * inv);
+                dot(b.x, b.y, 24 + t * 230, b.color, 115 * inv);
+                dot(b.x, b.y, 18 * inv + 3, white, 255 * inv);
+                const ringR = 28 + p * 230;
+                if (Math.abs(b.x) + ringR <= 495 && b.y + ringR <= 660 && b.y - ringR >= -420) {
+                    g.strokeColor = new Color(255, 246, 204, Math.round(155 * inv));
+                    g.lineWidth = Math.max(1.2, 4.5 * inv);
+                    g.circle(b.x, b.y, ringR);
+                    g.stroke();
+                }
             }
         }
-        // 渲染所有粒子层（主层、金层、次层、尾迹层、爆炸层）
+        // 渲染所有粒子层（主瓣、金丝、二次子烟花、升空火星尾迹、核心爆闪）
         for (const s of fx.sparks) {
             const b = fx.blooms[s.bloom];
-            let t = fx.age - b.start - s.delay;
-            if (s.layer === 'trail' || s.layer === 'burst') {
-                // 新层：trail 和 burst 在爆炸前/后不同时间启动
-                t = s.layer === 'trail' ? fx.age - b.start + 0.15 : fx.age - b.start - 0.72;
-            } else {
-                t = fx.age - b.start - 0.72 - s.delay;
-            }
+            const isTrail = s.layer === 'trail';
+            const isBurst = s.layer === 'burst';
+            const t = isTrail
+                ? fx.age - b.start - s.delay
+                : fx.age - b.start - launchTime - s.delay;
             if (t < 0 || t >= s.life) continue;
             const g = b.g;
             const secondary = s.layer === 'secondary', gold = s.layer === 'gold';
-            const trail = s.layer === 'trail', burst = s.layer === 'burst';
+            const sz = s.size || 1;
 
-            // ===== Trail 层（上升尾迹）：浅色、向上运动、快速衰退 =====
-            if (trail) {
-                const ascent = 85 * t;  // 向上速度曲线
-                const drift = 15 * Math.sin(s.angle + t * 3) * Math.exp(-t * 2);  // 轻微横向漂移
-                const x = b.x + drift;
-                const y = b.y + ascent - 185;
-                const fade = Math.exp(-t * 1.8);  // 快速衰退
-                const size = 2.2 * (1 - t / s.life) + 0.4;
-                if (Math.abs(x) > 274 || y > 526 || y < -200) continue;
-                g.fillColor = new Color(s.color.r, s.color.g, s.color.b, Math.round(200 * fade));
-                g.circle(x, y, size); g.fill();
-                // 外层光晕
-                g.fillColor = new Color(s.color.r, s.color.g, s.color.b, Math.round(80 * fade * 0.5));
-                g.circle(x, y, size * 1.8); g.fill();
+            // ===== Trail 层（升空火星尾迹）：沿真实发射轨迹散落的暖色火星 =====
+            if (isTrail) {
+                const p0 = Math.min(1, s.delay / launchTime);
+                const startX = b.x + 54 * Math.sin(p0 * Math.PI + b.phase) * (1 - p0);
+                const startY = launchY + (b.y - launchY) * (1 - Math.pow(1 - p0, 1.48));
+                const spreadAngle = (s.angle - 0.5) * 2.4;
+                const x = startX + Math.sin(spreadAngle * 6 + b.phase) * s.speed * t;
+                const y = startY - 38 * t - 42 * t * t;
+                const fade = Math.pow(1 - t / s.life, 1.2);
+                const r = (3.8 * (1 - t / s.life) + 0.9) * sz;
+                if (Math.abs(x) > 490 || y > 655 || y < -415) continue;
+                g.fillColor = new Color(s.color.r, s.color.g, s.color.b, Math.round(215 * fade));
+                g.circle(x, y, r); g.fill();
+                g.fillColor = new Color(s.color.r, s.color.g, s.color.b, Math.round(75 * fade));
+                g.circle(x, y, r * 2.1); g.fill();
                 continue;
             }
 
-            // ===== Burst 层（爆炸闪烁）：深色、快速扩散、强光闪烁 =====
-            if (burst) {
-                const spread = s.speed * t * Math.exp(-t * 0.9);  // 快速扩散再衰退
+            // ===== Burst 层（爆炸高光星芒）：快速放射扩散 + 强烈闪烁 =====
+            if (isBurst) {
+                const spread = s.speed * (1 - Math.exp(-t * 2.1)) / 2.1;
                 const x = b.x + Math.cos(s.angle) * spread;
-                const y = b.y + Math.sin(s.angle) * spread - 27 * t * t;
-                const fade = Math.pow(1 - t / s.life, 0.5) * Math.exp(-t * 1.2);  // 快速衰退，早期很亮
-                const flare = 0.7 + 0.3 * Math.sin(t * 25 + s.angle);  // 强烈闪烁
-                const size = 2.8 * (1 - t / s.life) + 0.5;
-                if (Math.abs(x) > 274 || y > 526 || y < -200) continue;
+                const y = b.y + Math.sin(s.angle) * spread - 42 * t * t;
+                const fade = Math.pow(1 - t / s.life, 0.55) * Math.exp(-t * 0.9);
+                const flare = 0.65 + 0.35 * Math.sin(t * 26 + s.angle * 3);
+                const r = (5.0 * (1 - t / s.life) + 1.1) * sz;
+                if (Math.abs(x) > 490 || y > 655 || y < -415) continue;
+                g.fillColor = new Color(s.color.r, s.color.g, s.color.b, Math.round(90 * fade * flare));
+                g.circle(x, y, r * 2.1); g.fill();
                 g.fillColor = new Color(s.color.r, s.color.g, s.color.b, Math.round(255 * fade * flare));
-                g.circle(x, y, size); g.fill();
-                // 爆炸中心的亮白光
-                if (t < 0.3) {
-                    g.fillColor = new Color(255, 249, 219, Math.round(200 * (1 - t / 0.3) * fade));
-                    g.circle(x, y, size * 0.6); g.fill();
+                g.circle(x, y, r); g.fill();
+                if (t < 0.36) {
+                    g.fillColor = new Color(255, 250, 224, Math.round(235 * (1 - t / 0.36) * fade));
+                    g.circle(x, y, r * 0.65); g.fill();
                 }
                 continue;
             }
 
-            // ===== 原始三层（主层、金层、次层） =====
-            const cx = b.x + (secondary ? Math.cos(s.angle * 3) * 82 : 0);
-            const cy = b.y + (secondary ? Math.sin(s.angle * 3) * 58 - 24 : 0);
+            // ===== 主瓣 / 金丝流苏 / 二次子烟花 =====
+            const cx = b.x + (secondary ? Math.cos(s.angle * 3) * 148 : 0);
+            const cy = b.y + (secondary ? Math.sin(s.angle * 3) * 102 - 34 : 0);
             const point = (u: number) => {
-                const d = s.speed * (1 - Math.exp(-u * 1.65)) / 1.65;
+                const d = s.speed * (1 - Math.exp(-u * 1.55)) / 1.55;
                 const ring = b.kind === 'ring' && !secondary && !gold;
                 const willow = b.kind === 'willow' && !secondary;
                 const dx = Math.cos(s.angle) * d;
-                const dy = Math.sin(s.angle) * d * (ring ? 0.43 : 1) - (willow ? 66 : 27) * u * u;
-                return { x: cx + dx + (ring ? dy * 0.5 : 0), y: cy + dy };
+                const dy = Math.sin(s.angle) * d * (ring ? 0.45 : 1) - (willow ? 96 : 44) * u * u;
+                return { x: cx + dx + (ring ? dy * 0.48 : 0), y: cy + dy };
             };
-            const fade = Math.pow(1 - t / s.life, gold ? 0.8 : 0.65);
-            const flicker = gold ? 0.6 + 0.4 * Math.pow(Math.sin(t * 16 + s.angle * 5), 2) : 1;
+            const fade = Math.pow(1 - t / s.life, gold ? 0.78 : 0.62);
+            const flicker = gold ? 0.55 + 0.45 * Math.pow(Math.sin(t * 18 + s.angle * 5), 2) : 1;
             const p = point(t);
-            if (Math.abs(p.x) > 274 || p.y > 526 || p.y < -200) continue;
-            const q = point(Math.max(0, t - (b.kind === 'willow' ? 0.24 : 0.1)));
-            g.strokeColor = new Color(s.color.r, s.color.g, s.color.b, Math.round(150 * fade * flicker));
-            g.lineWidth = gold ? 1.4 : 2.6;
+            if (Math.abs(p.x) > 490 || p.y > 655 || p.y < -415) continue;
+            const q = point(Math.max(0, t - (b.kind === 'willow' ? 0.28 : 0.13)));
+            // 光晕拖尾
+            g.strokeColor = new Color(s.color.r, s.color.g, s.color.b, Math.round(175 * fade * flicker));
+            g.lineWidth = (gold ? 2.8 : secondary ? 3.4 : 4.8) * sz;
             g.moveTo(q.x, q.y); g.lineTo(p.x, p.y); g.stroke();
+            // 外层柔和光晕
+            const headR = (gold ? 3.6 : secondary ? 4.2 : 5.8) * sz;
+            g.fillColor = new Color(s.color.r, s.color.g, s.color.b, Math.round(78 * fade * flicker));
+            g.circle(p.x, p.y, headR * 2.0); g.fill();
+            // 饱和亮核
             g.fillColor = new Color(s.color.r, s.color.g, s.color.b, Math.round(255 * fade * flicker));
-            g.circle(p.x, p.y, gold ? 1.8 : secondary ? 2.4 : 3.4); g.fill();
-            if (!gold && t < 0.3) {
-                g.fillColor = new Color(255, 249, 219, Math.round(230 * (1 - t / 0.3)));
-                g.circle(p.x, p.y, 1.6); g.fill();
+            g.circle(p.x, p.y, headR); g.fill();
+            // 高光白芯
+            if (!gold && t < 0.42) {
+                g.fillColor = new Color(255, 250, 224, Math.round(240 * (1 - t / 0.42)));
+                g.circle(p.x, p.y, headR * 0.5); g.fill();
             }
         }
     }
