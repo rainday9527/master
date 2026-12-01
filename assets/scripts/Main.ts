@@ -5401,7 +5401,7 @@ export class Main extends Component {
         const pet = this.data.pets.find(p => p.id === petId);
         if (!pet) { this.toast('尚未解锁该伙伴'); return false; }
         const req = STAR_REQUIREMENTS[pet.star];
-        if (!req || pet.star >= MAX_PET_STAR) { this.toast('已达到最高星级 ★5'); return false; }
+        if (!req || pet.star >= MAX_PET_STAR) { this.toast('已达到最高星级 ★' + MAX_PET_STAR); return false; }
         const totalCopies = this.data.recruit.copies[petId] || 1;
         const extraCopies = Math.max(0, totalCopies - 1);
         if (extraCopies < req.extraCopies) {
@@ -5433,8 +5433,12 @@ export class Main extends Component {
         const actor = this.actors.find(a => a.pet.id === petId);
         if (actor) { actor.pet = nextPet; actor.timer = -1.3; }
         this.renderHeader();
+        const spProf0 = getOrCreatePetSportProfile(this.ensureSportsSave(), petId);
+        const oldSportPow = calcPetOverallSportPower(BREEDS[petId].rarity, pet.star, spProf0, false);
+        const newSportPow = calcPetOverallSportPower(BREEDS[petId].rarity, nextStar, spProf0, false);
+        const powGain = Math.max(0, newSportPow - oldSportPow);
         if (this.page === 'profile') this.refreshProfileInPlace();
-        this.toast(this.petDisplayName(petId) + ' 升至 ★' + nextStar + '！' + (crownUnlocked ? '并免费解锁【星光小皇冠】装扮！' : '照顾经验与寻宝收益已提升'));
+        this.toast(`${this.petDisplayName(petId)} 升至 ★${nextStar}！运动战力 +${powGain}（现 ${newSportPow}）` + (crownUnlocked ? '，并免费解锁【星光小皇冠】！' : ''));
         return true;
     }
 
@@ -6000,30 +6004,30 @@ export class Main extends Component {
         trSum.enableWrapText = true; trSum.lineHeight = 22; trSum.isBold = true;
         trSum.fontFamily = 'Microsoft YaHei, SimHei, sans-serif';
 
-        // 3b) 左侧独立「运动属性」浮卡（直接体现稀有度 + 60 星升星价值，点击可直达训练营参赛！）
+        // 3b) 左侧独立「运动属性」浮卡：拉低至 y=248，彻底避开上方「设为头像 / 领钻石 / 冒险中 / 受伤」全部状态标签！
         const spSave = this.ensureSportsSave();
         const spProf = getOrCreatePetSportProfile(spSave, pet.id);
         const spStats = calcPetFiveSportStats(breed.rarity, pet.star, spProf, pet.id);
         const spPower = calcPetOverallSportPower(breed.rarity, pet.star, spProf, false);
         const spStarPct = Math.max(0, (pet.star - 1) * 12);
-        const spCardY = claimed ? 426 : 362;
-        const spCardH = 296;
+        const spCardY = 248;
+        const spCardH = 264;
         const spCard = drawCard(layer, '运动属性浮卡', -392, spCardY, 212, spCardH, '#FFF9EA', '#6E4226', 4, 24);
-        const spHead = drawCard(spCard, '运动属性卡头', 0, spCardH / 2 - 26, 204, 48, '#F7CC6B', '#6E4226', 0, 20);
-        const sphLbl = this.dailyText(spHead, '运动属性', 0, 0, 180, 32, 23);
+        const spHead = drawCard(spCard, '运动属性卡头', 0, spCardH / 2 - 24, 204, 44, '#F7CC6B', '#6E4226', 0, 20);
+        const sphLbl = this.dailyText(spHead, '运动属性', 0, 0, 180, 30, 22);
         sphLbl.color = this.color('#573218');
-        const spPowLbl = this.text(spCard, `战力 ${spPower} (★+${spStarPct}%)`, 0, spCardH / 2 - 68, 198, 28, 18, '#D45A26');
+        const spPowLbl = this.text(spCard, `战力 ${spPower} (★+${spStarPct}%)`, 0, spCardH / 2 - 62, 198, 26, 17, '#D45A26');
         spPowLbl.isBold = true; spPowLbl.fontFamily = 'Microsoft YaHei, SimHei, sans-serif';
         const statLines = [
             `速度 ${spStats.speed}   弹跳 ${spStats.jump}`,
             `敏捷 ${spStats.agility}   耐力 ${spStats.stamina}`,
             `力量 ${spStats.power}   运动Lv.${spProf.level}`,
         ];
-        const spListLbl = this.text(spCard, statLines.join('\n'), 0, -4, 196, 102, 17, '#5E3A1E');
-        spListLbl.enableWrapText = true; spListLbl.lineHeight = 28; spListLbl.isBold = true;
+        const spListLbl = this.text(spCard, statLines.join('\n'), 0, -4, 196, 94, 17, '#5E3A1E');
+        spListLbl.enableWrapText = true; spListLbl.lineHeight = 26; spListLbl.isBold = true;
         spListLbl.fontFamily = 'Microsoft YaHei, SimHei, sans-serif';
-        const goSpBtn = drawCard(spCard, '宠物页去参赛按钮', 0, -spCardH / 2 + 34, 172, 46, '#E56C47', '#6E3219', 2.5, 22);
-        const goSpLbl = this.text(goSpBtn, '去运动会 ▶', 0, 0, 158, 30, 20, '#FFFDF5');
+        const goSpBtn = drawCard(spCard, '宠物页去参赛按钮', 0, -spCardH / 2 + 30, 172, 42, '#E56C47', '#6E3219', 2.5, 20);
+        const goSpLbl = this.text(goSpBtn, '去运动会 ▶', 0, 0, 158, 28, 19, '#FFFDF5');
         goSpLbl.isBold = true; goSpLbl.fontFamily = 'Microsoft YaHei, SimHei, sans-serif';
         this.intercept(goSpBtn); this.pressVisualFeedback(goSpBtn);
         goSpBtn.on(Node.EventType.TOUCH_END, () => {
@@ -6031,11 +6035,11 @@ export class Main extends Component {
             this.open('sports');
         }, this);
 
-        // 3c) 左侧状态徽章：外出冒险中 / 受伤中醒目标识
+        // 3c) 左侧状态徽章：外出冒险中 / 受伤中醒目标识（位于领钻下方、运动属性浮卡上方，绝不重叠）
         if (pet.adventuring) {
             const remainSec = pet.adventureReturnAt ? Math.max(1, Math.ceil((pet.adventureReturnAt - Date.now()) / 1000)) : 0;
-            const advBadge = drawCard(layer, '宠物状态徽章-冒险中', -404, spCardY - spCardH / 2 - 34, 168, 48, '#2C8EA8', '#175466', 2.5, 24);
-            const abLbl = this.text(advBadge, remainSec > 0 ? '冒险中 ' + remainSec + 's' : '冒险中', 0, 0, 156, 30, 20, '#FFFDF5');
+            const advBadge = drawCard(layer, '宠物状态徽章-冒险中', -404, claimed ? 586 : 522, 168, 46, '#2C8EA8', '#175466', 2.5, 23);
+            const abLbl = this.text(advBadge, remainSec > 0 ? '冒险中 ' + remainSec + 's' : '冒险中', 0, 0, 156, 28, 20, '#FFFDF5');
             abLbl.isBold = true; abLbl.fontFamily = 'Microsoft YaHei, SimHei, sans-serif';
         } else if (this.isPetInjured(pet)) {
             const injBadge = drawCard(layer, '宠物状态徽章-受伤中', -404, claimed ? 586 : 522, 168, 48, '#E04D48', '#7A201C', 2.5, 24);
@@ -6089,12 +6093,14 @@ export class Main extends Component {
             lvLbl.color = this.color('#D9781E');
         }
 
-        const bonusPill = drawCard(starCard, '星级加成条', -296, -62, 316, 64, '#FDECC2', '#DFB66E', 2, 18);
+        const nextSportPow = req ? calcPetOverallSportPower(breed.rarity, req.nextStar, spProf, false) : spPower;
+        const sportPowDiff = Math.max(0, nextSportPow - spPower);
+        const bonusPill = drawCard(starCard, '星级加成条', -296, -62, 316, 72, '#FDECC2', '#DFB66E', 2, 18);
         const bonusStr = req
-            ? '经验 +' + curXp + '%→+' + Math.round(starXpBonus(req.nextStar) * 100) + '%  寻宝 +' + Math.round(starAdventureBonus(req.nextStar) * 100) + '%'
-            : '照顾经验 +' + curXp + '% · 寻宝 +' + curAdv + '%';
-        const bLbl = this.text(bonusPill, bonusStr, 0, 0, 298, 48, 19, '#5B3418');
-        bLbl.isBold = true; bLbl.enableWrapText = true; bLbl.lineHeight = 23;
+            ? `运动战力 ${spPower}→${nextSportPow} (+${sportPowDiff})\n经验+${Math.round(starXpBonus(req.nextStar) * 100)}% · 寻宝+${Math.round(starAdventureBonus(req.nextStar) * 100)}%`
+            : `运动战力 ${spPower}（满星巅峰）\n照顾经验 +${curXp}% · 寻宝 +${curAdv}%`;
+        const bLbl = this.text(bonusPill, bonusStr, 0, 0, 302, 58, 18, '#5B3418');
+        bLbl.isBold = true; bLbl.enableWrapText = true; bLbl.lineHeight = 24;
         bLbl.fontFamily = 'Microsoft YaHei, SimHei, sans-serif';
 
         // 中栏 + 右栏：消耗材料与大号橙色升星按钮
@@ -6111,8 +6117,10 @@ export class Main extends Component {
             const c2 = this.text(matBox, '× ' + req.coins, -108, -48, 176, 36, 26, coinOk ? '#228B3C' : '#C93832');
             c2.isBold = true; c2.fontFamily = 'Microsoft YaHei, SimHei, sans-serif';
 
-            const tipText = req.nextStar === 3 ? '3★免费送星光皇冠' : (req.nextStar % 5 === 0 ? req.nextStar + '★进阶新星标！' : '经验与寻宝加成提升');
-            const tip = this.text(matBox, tipText, 152, 62, 236, 30, 20, '#7B4F28');
+            const tipText = req.nextStar === 3
+                ? `3★送皇冠 · 战力+${sportPowDiff}`
+                : (req.nextStar % 5 === 0 ? `${req.nextStar}★进阶新星标 · 战力+${sportPowDiff}` : `运动全属性 +12%（+${sportPowDiff}）`);
+            const tip = this.text(matBox, tipText, 152, 62, 248, 30, 18, '#C84B1C');
             tip.isBold = true; tip.fontFamily = 'Microsoft YaHei, SimHei, sans-serif';
 
             const upBtn = drawCard(matBox, '立即升星按钮', 152, -22, 212, 92, (copyOk && coinOk) ? '#F37A2D' : '#C99E76', '#6E3212', 4, 24);
@@ -12975,17 +12983,43 @@ export class Main extends Component {
         }, '广告未完整观看，未领取能量饮料');
     }
 
+    private loadSlicedSportArt(node: Node, artPath: string, insetL: number, insetR: number, insetT: number, insetB: number) {
+        const sp = node.addComponent(Sprite);
+        sp.sizeMode = Sprite.SizeMode.CUSTOM;
+        resources.load(artPath + '/spriteFrame', SpriteFrame, (e, f) => {
+            if (e || !f || !isValid(sp, true)) return;
+            const cloned = f.clone();
+            cloned.insetLeft = insetL; cloned.insetRight = insetR;
+            cloned.insetTop = insetT; cloned.insetBottom = insetB;
+            sp.spriteFrame = cloned;
+            sp.type = Sprite.Type.SLICED;
+        });
+        return sp;
+    }
+
     private sportArtBtn(parent: Node, name: string, artPath: string, x: number, y: number, w: number, h: number, label: string, fontSize: number, onClick: () => void, labelColor = '#572F13') {
         const btn = this.uiNode(parent, name, x, y, w, h);
         const sp = btn.addComponent(Sprite); sp.sizeMode = Sprite.SizeMode.CUSTOM;
-        resources.load(artPath + '/spriteFrame', SpriteFrame, (e, f) => { if (!e && f && isValid(sp, true)) sp.spriteFrame = f; });
+        resources.load(artPath + '/spriteFrame', SpriteFrame, (e, f) => {
+            if (e || !f || !isValid(sp, true)) return;
+            sp.spriteFrame = f;
+        });
         if (label) {
-            const lbl = this.dailyText(btn, label, 0, 2, w - 24, h - 12, fontSize);
+            const lbl = this.dailyText(btn, label, 0, 2, w - 20, h - 10, fontSize);
             lbl.color = this.color(labelColor);
         }
         this.intercept(btn); this.pressVisualFeedback(btn);
         btn.on(Node.EventType.TOUCH_END, onClick, this);
         return btn;
+    }
+
+    /** 竖屏透视三赛道 X 坐标：按赛道/泳道真实透视宽度精准居中（绝不压白线或浮标绳！） */
+    private sportPerspectiveLaneX(lane: -1 | 0 | 1, z: number, isSwim = false): number {
+        if (lane === 0) return 0;
+        const t = Math.max(0, Math.min(1, (8.2 - z) / 9.2));
+        const botX = isSwim ? 4.15 : 3.55;
+        const topX = isSwim ? 2.45 : 2.15;
+        return lane * (botX - t * (botX - topX));
     }
 
     public renderSportsHub() {
@@ -13001,35 +13035,32 @@ export class Main extends Component {
         const sports = this.ensureSportsSave();
         const pet = this.ensureValidSportPet();
 
-        // 1) 游戏原版手绘木框大底板（与每日任务/招募同款精致绘本框，取代纯色方框！）
-        const panel = this.uiNode(this.sheet, '训练营木框大底板', 0, -56, 1016, 1520);
+        // 1) 原比例手绘猫狗木框大底板（939×1501 → 960×1535，0 拉伸变形！）
+        const panel = this.uiNode(this.sheet, '训练营木框大底板', 0, -48, 960, 1535);
         const panelSp = panel.addComponent(Sprite); panelSp.sizeMode = Sprite.SizeMode.CUSTOM;
         resources.load('art/daily/panel-clean/spriteFrame', SpriteFrame, (e, f) => { if (!e && f && isValid(panelSp, true)) panelSp.spriteFrame = f; });
 
-        // 顶部木牌雕花标题（落在猫狗头顶上方清晰位置，不遮挡猫狗萌脸）+ 手绘关闭按钮
-        const titleBanner = this.uiNode(panel, '运动会标题木牌', 0, 564, 380, 74);
-        const tbSp = titleBanner.addComponent(Sprite); tbSp.sizeMode = Sprite.SizeMode.CUSTOM;
-        resources.load('art/daily/button/spriteFrame', SpriteFrame, (e, f) => { if (!e && f && isValid(tbSp, true)) tbSp.spriteFrame = f; });
-        const titleLbl = this.dailyText(titleBanner, '🏆 萌宠运动会', 0, 3, 340, 48, 32);
+        // 顶部留出猫狗探头空间，标题居中落在木牌内，关闭按钮在右上角
+        const titleLbl = this.dailyText(panel, '🏆 萌宠运动会', 0, 504, 420, 56, 38);
         titleLbl.color = this.color('#5B3316');
-        const closeBtn = this.uiNode(panel, '返回庭院按钮', 416, 626, 86, 86);
+        const closeBtn = this.uiNode(panel, '返回庭院按钮', 404, 594, 84, 84);
         const closeSp = closeBtn.addComponent(Sprite); closeSp.sizeMode = Sprite.SizeMode.CUSTOM;
         resources.load('art/daily/close/spriteFrame', SpriteFrame, (e, f) => { if (!e && f && isValid(closeSp, true)) closeSp.spriteFrame = f; });
         this.intercept(closeBtn); this.pressVisualFeedback(closeBtn);
         closeBtn.on(Node.EventType.TOUCH_END, () => this.open('home'), this);
 
-        // 左上角能量饮料广告横幅按钮（使用手绘按钮素材 + 闪电饮料图标）
+        // 右侧能量饮料广告按钮（原比例 shop/buy 2.67:1 = 192×72，0 变形！）
         const drinkBtn = this.sportArtBtn(
-            panel, '能量饮料广告按钮', 'art/daily/button', -308, 564, 212, 68,
+            panel, '能量饮料广告按钮', 'art/shop/buy', -294, 504, 198, 74,
             sports.energyBoostReady ? '已喝+25%' : '饮料+25%', 20,
-            () => this.watchSportEnergyDrinkAd(), '#5B3316',
+            () => this.watchSportEnergyDrinkAd(), '#5B2D0E',
         );
-        const dIcon = this.uiNode(drinkBtn, '饮料图标', -80, 2, 44, 44).addComponent(Sprite);
+        const dIcon = this.uiNode(drinkBtn, '饮料图标', -72, 2, 42, 42).addComponent(Sprite);
         dIcon.sizeMode = Sprite.SizeMode.CUSTOM;
         resources.load('art/sports/energy-drink/spriteFrame', SpriteFrame, (e, f) => { if (!e && f && isValid(dIcon, true)) dIcon.spriteFrame = f; });
 
         if (!pet) {
-            const el = this.dailyText(panel, '庭院里还没有可参赛的存活萌宠，先去招募或复活伙伴吧！', 0, 60, 740, 120, 28);
+            const el = this.dailyText(panel, '庭院里还没有可参赛的存活萌宠，先去招募或复活伙伴吧！', 0, 60, 720, 120, 28);
             el.color = this.color('#6B4226');
             return;
         }
@@ -13040,14 +13071,13 @@ export class Main extends Component {
         const fiveStats = calcPetFiveSportStats(breed.rarity, pet.star, prof, pet.id);
         const overallPower = calcPetOverallSportPower(breed.rarity, pet.star, prof, sports.energyBoostReady);
 
-        // 2) 绘本风「出战萌宠选择区」（使用真实稀有度宠物卡框 art/album/card-r/sr/ssr/sssr！）
-        const pickBox = this.uiNode(panel, '出战萌宠选择区', 0, 398, 864, 344);
-        const pickBg = pickBox.addComponent(Sprite); pickBg.sizeMode = Sprite.SizeMode.CUSTOM;
-        resources.load('art/daily/row-clean/spriteFrame', SpriteFrame, (e, f) => { if (!e && f && isValid(pickBg, true)) pickBg.spriteFrame = f; });
+        // 2) 舒展的「出战萌宠选择区」（9 宫格切片 row-clean，彻底消除挤在一起与边框拉伸！）
+        const pickBox = this.uiNode(panel, '出战萌宠选择区', 0, 312, 824, 288);
+        this.loadSlicedSportArt(pickBox, 'art/daily/row-clean', 58, 58, 42, 42);
 
-        const chLbl = this.dailyText(pickBox, '派最强萌宠出战 · 升星与 SSSR 属性更高', -108, 126, 610, 36, 22);
+        const chLbl = this.dailyText(pickBox, '派最强萌宠出战 · 升星与 SSSR 属性更高', -92, 108, 560, 32, 21);
         chLbl.color = this.color('#5E381A'); chLbl.horizontalAlign = Label.HorizontalAlign.LEFT;
-        this.sportArtBtn(pickBox, '一键选最强按钮', 'art/daily/button', 302, 126, 174, 56, '⭐ 选最强', 21, () => {
+        this.sportArtBtn(pickBox, '一键选最强按钮', 'art/shop/buy', 298, 106, 152, 56, '⭐ 选最强', 20, () => {
             const sorted = this.getSortedAliveSportPets();
             if (sorted.length && this.sportPetId !== sorted[0].id) {
                 this.sportPetId = sorted[0].id;
@@ -13057,24 +13087,23 @@ export class Main extends Component {
             }
         }, '#572F13');
 
-        // 战力排序后的手绘稀有度宠物卡框（最多展示前 5 只大卡，一眼看清稀有度/星级/战力）
         const sortedPets = this.getSortedAliveSportPets().slice(0, 5);
         sortedPets.forEach((ap, idx) => {
-            const px = -316 + idx * 158;
+            const px = -304 + idx * 152;
             const active = ap.id === pet.id;
             const ab = BREEDS[ap.id];
             const aProf = getOrCreatePetSportProfile(sports, ap.id);
             const aPow = calcPetOverallSportPower(ab.rarity, ap.star, aProf, sports.energyBoostReady);
-            const slot = this.uiNode(pickBox, '选宠头像-' + ap.id, px, 14, 144, 158);
-            this.albumArt(slot, 'card-' + ab.rarity.toLowerCase(), 0, 0, 144, 158, '选宠卡底框', false);
+            const slot = this.uiNode(pickBox, '选宠头像-' + ap.id, px, 10, 134, 144);
+            this.albumArt(slot, 'card-' + ab.rarity.toLowerCase(), 0, 0, 134, 144, '选宠卡底框', false);
             if (active) {
-                const ring = this.uiNode(slot, '选中金框', 0, 0, 152, 166).addComponent(Graphics);
-                ring.strokeColor = this.color('#FF6F2C'); ring.lineWidth = 6;
-                ring.roundRect(-74, -81, 148, 162, 22); ring.stroke();
+                const ring = this.uiNode(slot, '选中金框', 0, 0, 142, 152).addComponent(Graphics);
+                ring.strokeColor = this.color('#FF6F2C'); ring.lineWidth = 5.5;
+                ring.roundRect(-69, -74, 138, 148, 20); ring.stroke();
             }
-            this.albumArt(slot, 'rarity-' + ab.rarity.toLowerCase(), -44, 52, 34, ab.rarity === 'SSSR' ? 40 : 36, '稀有度标');
-            this.petAvatar(slot, ap.id, 0, 10, 82, false);
-            const tag = this.dailyText(slot, `★${ap.star} 战${aPow}`, 0, -54, 134, 28, 17);
+            this.albumArt(slot, 'rarity-' + ab.rarity.toLowerCase(), -40, 48, 30, ab.rarity === 'SSSR' ? 36 : 32, '稀有度标');
+            this.petAvatar(slot, ap.id, 0, 8, 76, false);
+            const tag = this.dailyText(slot, `★${ap.star} 战${aPow}`, 0, -49, 126, 26, 16);
             tag.color = this.color(active ? '#C83F14' : '#573218');
             this.intercept(slot); this.pressVisualFeedback(slot);
             slot.on(Node.EventType.TOUCH_END, () => {
@@ -13084,25 +13113,51 @@ export class Main extends Component {
             }, this);
         });
 
-        // 底部选手 5 维属性汇总 + 手绘按钮直达「宠物主页升星」
         const rMult = raritySportMultiplier(breed.rarity).toFixed(2).replace(/\.00$/, '');
-        const topLine = this.dailyText(pickBox, `${this.petDisplayName(pet.id)} [${rarity.label} ×${rMult}]  ★${pet.star}/60 · 运动Lv.${prof.level} · 战力 ${overallPower}`, -102, -98, 616, 32, 20);
+        const topLine = this.dailyText(pickBox, `${this.petDisplayName(pet.id)} [${rarity.label}×${rMult}] ★${pet.star}/60 · 战力 ${overallPower}`, -92, -84, 560, 30, 19);
         topLine.color = this.color('#572F13'); topLine.horizontalAlign = Label.HorizontalAlign.LEFT;
-        const botLine = this.dailyText(pickBox, `速度 ${fiveStats.speed}  弹跳 ${fiveStats.jump}  敏捷 ${fiveStats.agility}  耐力 ${fiveStats.stamina}  力量 ${fiveStats.power}`, -102, -132, 616, 30, 19);
+        const botLine = this.dailyText(pickBox, `速度 ${fiveStats.speed}  弹跳 ${fiveStats.jump}  敏捷 ${fiveStats.agility}  耐力 ${fiveStats.stamina}  力量 ${fiveStats.power}`, -92, -114, 560, 28, 18);
         botLine.color = this.color('#8A4E22'); botLine.horizontalAlign = Label.HorizontalAlign.LEFT;
-        this.sportArtBtn(pickBox, '去升星变强按钮', 'art/daily/button', 302, -114, 178, 62, '去升星 ›', 22, () => {
+        this.sportArtBtn(pickBox, '去升星变强按钮', 'art/shop/buy', 298, -98, 156, 58, '去升星 ›', 20, () => {
             this.profilePetId = pet.id;
             this.open('profile');
         }, '#572F13');
 
-        // 3) 5 大竖屏 3D 实景项目卡（全部使用手绘 row-clean 底板 + 手绘 button 按钮！）
-        SPORTS_CATALOG.forEach((spDef, idx) => {
-            const cy = 126 - idx * 170;
-            const row = this.uiNode(panel, '运动项目卡-' + spDef.id, 0, cy, 864, 158);
-            const rowSp = row.addComponent(Sprite); rowSp.sizeMode = Sprite.SizeMode.CUSTOM;
-            resources.load('art/daily/row-clean/spriteFrame', SpriteFrame, (e, f) => { if (!e && f && isValid(rowSp, true)) rowSp.spriteFrame = f; });
+        // 3) 可顺滑上下滑动的 5 大项目列表（Mask + 拖拽滚动，每张卡舒展不拥挤！）
+        const viewW = 836, viewH = 776;
+        const listMask = this.uiNode(panel, '运动项目滚动窗', 0, -248, viewW, viewH);
+        listMask.addComponent(Mask);
+        const cardH = 166, gap = 20;
+        const contentH = SPORTS_CATALOG.length * (cardH + gap) + 12;
+        const content = this.uiNode(listMask, '运动项目列表内容', 0, viewH / 2, viewW, contentH);
+        const minY = viewH / 2;
+        const maxY = Math.max(minY, contentH - viewH / 2);
+        let dragY = 0;
+        let dragging = false;
+        listMask.on(Node.EventType.TOUCH_START, (e: EventTouch) => {
+            dragY = e.getUILocation().y; dragging = true;
+        }, this);
+        listMask.on(Node.EventType.TOUCH_MOVE, (e: EventTouch) => {
+            if (!dragging) return;
+            const curY = e.getUILocation().y;
+            const dy = curY - dragY;
+            dragY = curY;
+            const ny = Math.max(minY, Math.min(maxY, content.position.y + dy));
+            content.setPosition(0, ny, 0);
+        }, this);
+        listMask.on(Node.EventType.TOUCH_END, () => { dragging = false; }, this);
+        listMask.on(Node.EventType.TOUCH_CANCEL, () => { dragging = false; }, this);
+        listMask.on(Node.EventType.MOUSE_WHEEL, (e: any) => {
+            const ny = Math.max(minY, Math.min(maxY, content.position.y - (e.getScrollY ? e.getScrollY() : 0) * 0.45));
+            content.setPosition(0, ny, 0);
+        }, this);
 
-            const icSp = this.uiNode(row, '项目图标', -346, 0, 114, 114).addComponent(Sprite);
+        SPORTS_CATALOG.forEach((spDef, idx) => {
+            const cy = -(cardH / 2 + 8) - idx * (cardH + gap);
+            const row = this.uiNode(content, '运动项目卡-' + spDef.id, 0, cy, 824, cardH);
+            this.loadSlicedSportArt(row, 'art/daily/row-clean', 58, 58, 42, 42);
+
+            const icSp = this.uiNode(row, '项目图标', -332, 0, 114, 114).addComponent(Sprite);
             icSp.sizeMode = Sprite.SizeMode.CUSTOM;
             resources.load(`art/sports/${spDef.icon}/spriteFrame`, SpriteFrame, (e, f) => { if (!e && f && isValid(icSp, true)) icSp.spriteFrame = f; });
 
@@ -13112,14 +13167,15 @@ export class Main extends Component {
             const myPower = calcPetSportPower(breed.rarity, pet.star, prof, spDef.id, sports.energyBoostReady);
             const best = sports.bestScores[spDef.id] || 0;
 
-            const nLbl = this.dailyText(row, `${spDef.name} · ${spDef.venueName}`, -38, 38, 480, 36, 25);
+            const nLbl = this.dailyText(row, `${spDef.name} · ${spDef.venueName}`, -38, 40, 456, 36, 25);
             nLbl.color = this.color('#532F16'); nLbl.horizontalAlign = Label.HorizontalAlign.LEFT;
-            const dLbl = this.dailyText(row, `${cup.name}（${spDef.statLabel}）| 战力 ${myPower}/${cup.targetPower}`, -38, -2, 480, 30, 19);
+            const dLbl = this.dailyText(row, `${cup.name}（${spDef.statLabel}）| 战力 ${myPower}/${cup.targetPower}`, -38, 0, 456, 30, 19);
             dLbl.color = this.color(myPower >= cup.targetPower ? '#2E8544' : '#C2532B'); dLbl.horizontalAlign = Label.HorizontalAlign.LEFT;
-            const sLbl = this.dailyText(row, `已通关 ${cleared}/${MAX_CUP_TIER} · 纪录 ${best} · 首通奖 💎${cup.firstGems}`, -38, -38, 480, 28, 18);
+            const sLbl = this.dailyText(row, `已通关 ${cleared}/${MAX_CUP_TIER} · 纪录 ${best} · 首通奖 💎${cup.firstGems}`, -38, -38, 456, 28, 18);
             sLbl.color = this.color('#7D5C40'); sLbl.horizontalAlign = Label.HorizontalAlign.LEFT;
 
-            this.sportArtBtn(row, '参赛按钮-' + spDef.id, 'art/daily/button', 310, 0, 184, 78, '3D 参赛', 24, () => this.startSportMatch(spDef.id), '#572F13');
+            // 原比例 glossy 金橙按钮（shop/buy 321×120 → 182×68 = 2.68:1，绝对不变形！）
+            this.sportArtBtn(row, '参赛按钮-' + spDef.id, 'art/shop/buy', 298, 0, 182, 68, '3D 参赛', 24, () => this.startSportMatch(spDef.id), '#5B2D0E');
         });
     }
 
@@ -13149,11 +13205,9 @@ export class Main extends Component {
         const r2 = rivalPool2[Math.floor(Math.random() * rivalPool2.length)] ?? 2;
         const rivalIds = [r1, r2];
 
-        // 1) 切换为该运动专属的「竖屏 9:16 纵深实景地图」
         this.clearSportArena3D();
         this.ensureSportBackground(def.bgKey);
 
-        // 2) 在 3D 世界中构建竖向纵深 3D 赛场（3 只 3D 萌宠沿 Z 轴从下往上狂奔/跨栏/游泳/接飞盘/拔河！）
         this.sportWorldRoot = new Node('3D运动赛场根节点');
         this.sportWorldRoot.layer = Layers.Enum.DEFAULT;
         this.world.addChild(this.sportWorldRoot);
@@ -13165,15 +13219,21 @@ export class Main extends Component {
         let boostRing3D: Node | null = null;
 
         if (sportId === 'sprint' || sportId === 'hurdles' || sportId === 'swim') {
-            // 3 条竖向跑道/泳道：左道 AI (x=-2.25)、中道玩家黄金道 (x=0)、右道 AI (x=+2.25)，全部朝前（yaw=180°）从下往上冲刺！
-            const startZ = sportId === 'hurdles' ? 4.8 : 6.4;
+            // 从底部蓄力条正上方起跑底线（z = +7.8）起跑，严格居中在 3 条透视跑道/泳道正中！
+            const startZ = 7.8;
+            const isSwim = sportId === 'swim';
+            const lxL = this.sportPerspectiveLaneX(-1, startZ, isSwim);
+            const lxR = this.sportPerspectiveLaneX(1, startZ, isSwim);
             player3D = this.spawnSport3DPet(pet.id, 0, startZ, 180, true, pet);
-            rivals3D.push(this.spawnSport3DPet(r1, -2.25, 6.4, 180, false));
-            rivals3D.push(this.spawnSport3DPet(r2, 2.25, 6.4, 180, false));
-            // 顶部 3D 终点红白拱门旗柱
-            this.shape(this.sportWorldRoot, 'cylinder', '#E84D3D', [-3.4, 1.0, -1.6], [0.18, 2.0, 0.18]);
-            this.shape(this.sportWorldRoot, 'cylinder', '#E84D3D', [3.4, 1.0, -1.6], [0.18, 2.0, 0.18]);
-            this.shape(this.sportWorldRoot, 'box', '#FFFDF5', [0, 0.04, -1.6], [6.8, 0.04, 0.24]);
+            rivals3D.push(this.spawnSport3DPet(r1, lxL, startZ, 180, false));
+            rivals3D.push(this.spawnSport3DPet(r2, lxR, startZ, 180, false));
+            // 仅在冲刺/跨栏的真实终点黑白格线处（z=-1.0）立左右小红白终点旗柱（不再漂浮在看台上！）
+            if (sportId === 'sprint' || sportId === 'hurdles') {
+                this.shape(this.sportWorldRoot, 'cylinder', '#E84D3D', [-2.85, 0.85, -1.0], [0.16, 1.7, 0.16]);
+                this.shape(this.sportWorldRoot, 'cylinder', '#E84D3D', [2.85, 0.85, -1.0], [0.16, 1.7, 0.16]);
+                this.shape(this.sportWorldRoot, 'box', '#FFE054', [-2.85, 1.75, -1.0], [0.36, 0.24, 0.12]);
+                this.shape(this.sportWorldRoot, 'box', '#FFE054', [2.85, 1.75, -1.0], [0.36, 0.24, 0.12]);
+            }
             if (sportId === 'sprint') {
                 boostRing3D = new Node('爆气金环3D'); boostRing3D.layer = Layers.Enum.DEFAULT;
                 this.sportWorldRoot.addChild(boostRing3D);
@@ -13181,75 +13241,76 @@ export class Main extends Component {
                 boostRing3D.active = false;
             }
         } else if (sportId === 'frisbee') {
-            [-2.6, 0, 2.6].forEach(lx => {
-                this.shape(this.sportWorldRoot!, 'cylinder', '#FFE159', [lx, 0.04, 4.8], [1.8, 0.05, 1.8]);
-                this.shape(this.sportWorldRoot!, 'cylinder', '#76C96E', [lx, 0.06, 4.8], [1.4, 0.05, 1.4]);
+            // 3 个发光接盘金圈位于草坪中下方底线（z=+8.0），视野极其开阔！
+            [-2.9, 0, 2.9].forEach(lx => {
+                this.shape(this.sportWorldRoot!, 'cylinder', '#FFE159', [lx, 0.04, 8.0], [1.85, 0.05, 1.85]);
+                this.shape(this.sportWorldRoot!, 'cylinder', '#76C96E', [lx, 0.06, 8.0], [1.45, 0.05, 1.45]);
             });
-            player3D = this.spawnSport3DPet(pet.id, 0, 5.0, 180, true, pet);
-            rivals3D.push(this.spawnSport3DPet(r1, -3.5, 1.4, 155, false));
-            rivals3D.push(this.spawnSport3DPet(r2, 3.5, 1.4, -155, false));
+            player3D = this.spawnSport3DPet(pet.id, 0, 8.2, 180, true, pet);
+            rivals3D.push(this.spawnSport3DPet(r1, -3.6, 1.6, 155, false));
+            rivals3D.push(this.spawnSport3DPet(r2, 3.6, 1.6, -155, false));
         } else if (sportId === 'tug') {
-            // 竖向拔河：玩家 3D 萌宠在下方（z=+5.2 朝上拉），AI 3D 萌宠在上方（z=+0.4 朝下拉），中间竖直 3D 粗麻绳 + 红绸！
-            player3D = this.spawnSport3DPet(pet.id, 0, 5.2, 180, true, pet);
-            rivals3D.push(this.spawnSport3DPet(r1, 0, 0.4, 0, false));
-            this.shape(this.sportWorldRoot, 'box', '#43A85A', [0, 0.04, 5.6], [4.2, 0.04, 0.18]);
-            this.shape(this.sportWorldRoot, 'box', '#E54B3C', [0, 0.04, 0.0], [4.2, 0.04, 0.18]);
+            // 精准居中在庆典小镇沙土圆环正中（圆心 z=+4.6）：我方在底线 z=+7.0，对手在顶线 z=+2.2！
+            player3D = this.spawnSport3DPet(pet.id, 0, 7.0, 180, true, pet);
+            rivals3D.push(this.spawnSport3DPet(r1, 0, 2.2, 0, false));
+            this.shape(this.sportWorldRoot, 'box', '#43A85A', [0, 0.04, 7.5], [4.0, 0.04, 0.18]);
+            this.shape(this.sportWorldRoot, 'box', '#E54B3C', [0, 0.04, 1.7], [4.0, 0.04, 0.18]);
             rope3D = new Node('3D竖向拔河绳'); rope3D.layer = Layers.Enum.DEFAULT;
             this.sportWorldRoot.addChild(rope3D);
-            this.shape(rope3D, 'cylinder', '#C7924F', [0, 0.55, 2.8], [0.16, 5.2, 0.16], [90, 0, 0]);
+            this.shape(rope3D, 'cylinder', '#C7924F', [0, 0.55, 4.6], [0.16, 5.2, 0.16], [90, 0, 0]);
             ribbon3D = new Node('3D红绸标记'); ribbon3D.layer = Layers.Enum.DEFAULT;
             this.sportWorldRoot.addChild(ribbon3D);
-            this.shape(ribbon3D, 'box', '#EA3B3B', [0, 0.58, 2.8], [0.76, 0.34, 0.28]);
+            this.shape(ribbon3D, 'box', '#EA3B3B', [0, 0.60, 4.6], [0.76, 0.34, 0.28]);
         }
 
-        // 3) 赛场 HUD 与底部手绘按钮素材（中央 100% 透明留给竖向 3D 实景赛场！）
+        // 赛场 HUD（9 宫格切片 row-clean + 原比例按钮素材，零拉伸变形！）
         this.sheet.removeAllChildren();
         this.sheet.setPosition(0, 0, 0);
         const scale = Math.min(this.width / 1080, this.height / 1920);
         this.sheet.setScale(scale, scale, 1);
 
-        // 顶部绘本木框 HUD（使用 row-clean 贴图 + 手绘关闭按钮）
-        const hud = this.uiNode(this.sheet, '赛场顶栏', 0, 682, 956, 122);
-        const hudSp = hud.addComponent(Sprite); hudSp.sizeMode = Sprite.SizeMode.CUSTOM;
-        resources.load('art/daily/row-clean/spriteFrame', SpriteFrame, (e, f) => { if (!e && f && isValid(hudSp, true)) hudSp.spriteFrame = f; });
+        const hud = this.uiNode(this.sheet, '赛场顶栏', 0, 682, 920, 118);
+        this.loadSlicedSportArt(hud, 'art/daily/row-clean', 58, 58, 40, 40);
 
-        const quitBtn = this.uiNode(hud, '退出比赛按钮', -404, 0, 74, 74);
+        const quitBtn = this.uiNode(hud, '退出比赛按钮', -388, 0, 74, 74);
         const qSp = quitBtn.addComponent(Sprite); qSp.sizeMode = Sprite.SizeMode.CUSTOM;
         resources.load('art/daily/close/spriteFrame', SpriteFrame, (e, f) => { if (!e && f && isValid(qSp, true)) qSp.spriteFrame = f; });
         this.intercept(quitBtn); this.pressVisualFeedback(quitBtn);
         quitBtn.on(Node.EventType.TOUCH_END, () => { this.sportMatch = null; this.renderSportsHub(); }, this);
 
-        const titleLbl = this.dailyText(hud, `${def.name} · ${cup.name}` + (usedBoost ? ' ⚡+25%' : ''), -24, 22, 580, 38, 26);
+        const titleLbl = this.dailyText(hud, `${def.name} · ${cup.name}` + (usedBoost ? ' ⚡+25%' : ''), -22, 22, 560, 36, 26);
         titleLbl.color = this.color('#5A3418');
-        const scoreLbl = this.dailyText(hud, '3D 竖屏开跑！', -24, -22, 580, 34, 23);
+        const scoreLbl = this.dailyText(hud, '准备起跑！', -22, -20, 560, 32, 22);
         scoreLbl.color = this.color(def.accentColor);
-        const timerLbl = this.dailyText(hud, `${def.durationSec.toFixed(1)}s`, 374, 0, 150, 48, 34);
+        const timerLbl = this.dailyText(hud, `${def.durationSec.toFixed(1)}s`, 360, 0, 144, 46, 32);
         timerLbl.color = this.color('#D94B38');
 
-        const feedbackLbl = this.dailyText(this.sheet, '', 0, 560, 820, 64, 44);
+        const feedbackLbl = this.dailyText(this.sheet, '', 0, 564, 820, 64, 44);
         feedbackLbl.color = this.color('#FF6E24'); feedbackLbl.outlineColor = this.color('#FFFDF5'); feedbackLbl.outlineWidth = 5;
 
         let gaugeFill: Graphics | null = null;
         if (sportId === 'sprint' || sportId === 'swim') {
-            const gRoot = this.uiNode(this.sheet, '蓄力条背景', 0, -475, 760, 54);
+            const gRoot = this.uiNode(this.sheet, '蓄力条背景', 0, -562, 740, 48);
             const gbg = gRoot.addComponent(Graphics);
             gbg.fillColor = new Color(74, 44, 22, 232); gbg.strokeColor = this.color('#FFF3D1'); gbg.lineWidth = 3.5;
-            gbg.roundRect(-380, -27, 760, 54, 22); gbg.fill(); gbg.stroke();
+            gbg.roundRect(-370, -24, 740, 48, 20); gbg.fill(); gbg.stroke();
             if (sportId === 'swim') {
-                gbg.fillColor = new Color(92, 224, 124, 210);
-                gbg.rect(-368 + 736 * 0.60, -20, 736 * 0.28, 40); gbg.fill();
+                gbg.fillColor = new Color(92, 224, 124, 215);
+                gbg.rect(-360 + 720 * 0.60, -18, 720 * 0.28, 36); gbg.fill();
             }
-            gaugeFill = this.uiNode(gRoot, '蓄力条前景', 0, 0, 760, 54).addComponent(Graphics);
+            gaugeFill = this.uiNode(gRoot, '蓄力条前景', 0, 0, 740, 48).addComponent(Graphics);
         }
 
-        const warnPill = this.uiNode(this.sheet, '操作提示条', 0, -545, 860, 56);
-        const wpSp = warnPill.addComponent(Sprite); wpSp.sizeMode = Sprite.SizeMode.CUSTOM;
-        resources.load('art/daily/row-clean/spriteFrame', SpriteFrame, (e, f) => { if (!e && f && isValid(wpSp, true)) wpSp.spriteFrame = f; });
-        const warnLbl = this.dailyText(warnPill, def.controlTip, 0, 0, 820, 38, 22);
+        // 柔和胶囊提示条（清爽不压赛场、不拉伸贴图）
+        const warnPill = this.uiNode(this.sheet, '操作提示条', 0, -622, 820, 48);
+        const wpg = warnPill.addComponent(Graphics);
+        wpg.fillColor = new Color(255, 250, 236, 235); wpg.strokeColor = this.color('#A97A4E'); wpg.lineWidth = 2.5;
+        wpg.roundRect(-410, -24, 820, 48, 22); wpg.fill(); wpg.stroke();
+        const warnLbl = this.dailyText(warnPill, def.controlTip, 0, 0, 780, 34, 21);
         warnLbl.color = this.color('#5E381B');
 
-        // 底部真实手绘按钮操作区（使用 art/recruit/button-gold 和 art/daily/button 素材！）
-        const pad = this.uiNode(this.sheet, '比赛操作区', 0, -700, 920, 220);
+        // 底部原比例手绘按钮操作区（shop/buy 2.67:1 = 440×164，daily/button 2.0:1 = 264×132，0 变形！）
+        const pad = this.uiNode(this.sheet, '比赛操作区', 0, -756, 920, 180);
         this.sportMatch = {
             sportId, petId: pet.id, rivalIds, cupTier, powerRatio,
             timeLeft: def.durationSec, totalTime: def.durationSec, finished: false,
@@ -13270,23 +13331,23 @@ export class Main extends Component {
 
         if (sportId === 'frisbee') {
             ['左路接盘', '中路接盘', '右路接盘'].forEach((label, lane) => {
-                const bx = (lane - 1) * 304;
-                const b = this.uiNode(pad, '飞盘通道按钮-' + lane, bx, 0, 280, 148);
+                const bx = (lane - 1) * 296;
+                const b = this.uiNode(pad, '飞盘通道按钮-' + lane, bx, 0, 264, 132);
                 const sp = b.addComponent(Sprite); sp.sizeMode = Sprite.SizeMode.CUSTOM;
                 resources.load('art/daily/button/spriteFrame', SpriteFrame, (e, f) => { if (!e && f && isValid(sp, true)) sp.spriteFrame = f; });
-                const bl = this.dailyText(b, label, 0, 4, 240, 48, 30); bl.color = this.color('#572F13');
+                const bl = this.dailyText(b, label, 0, 4, 224, 44, 28); bl.color = this.color('#572F13');
                 this.intercept(b); this.pressVisualFeedback(b);
                 b.on(Node.EventType.TOUCH_START, () => this.onSportFrisbeeTap(lane), this);
             });
         } else {
-            const bigBtn = this.uiNode(pad, '运动主操作按钮', 0, 0, 560, 156);
+            const bigBtn = this.uiNode(pad, '运动主操作按钮', 0, 0, 440, 164);
             const sp = bigBtn.addComponent(Sprite); sp.sizeMode = Sprite.SizeMode.CUSTOM;
-            resources.load('art/daily/button/spriteFrame', SpriteFrame, (e, f) => { if (!e && f && isValid(sp, true)) sp.spriteFrame = f; });
-            const btnText = sportId === 'sprint' ? '🐾 狂点加速冲刺！'
-                : sportId === 'hurdles' ? '⬆️ 点击起跳跨栏！'
-                : sportId === 'swim' ? '💧 按住蓄力 · 绿区松手！'
-                : '🪢 狂点拉绳 · 红光按住！';
-            const bLbl = this.dailyText(bigBtn, btnText, 0, 4, 510, 56, 32); bLbl.color = this.color('#5B2D0E');
+            resources.load('art/shop/buy/spriteFrame', SpriteFrame, (e, f) => { if (!e && f && isValid(sp, true)) sp.spriteFrame = f; });
+            const btnText = sportId === 'sprint' ? '🐾 狂点冲刺！'
+                : sportId === 'hurdles' ? '⬆️ 起跳跨栏！'
+                : sportId === 'swim' ? '💧 按住蓄力·松手冲刺'
+                : '🪢 狂点拉绳·红光按住';
+            const bLbl = this.dailyText(bigBtn, btnText, 0, 4, 390, 52, 30); bLbl.color = this.color('#5B2D0E');
             this.intercept(bigBtn); this.pressVisualFeedback(bigBtn);
             bigBtn.on(Node.EventType.TOUCH_START, () => this.onSportActionStart(), this);
             bigBtn.on(Node.EventType.TOUCH_END, () => this.onSportActionEnd(), this);
@@ -13339,8 +13400,8 @@ export class Main extends Component {
         } else if (m.sportId === 'hurdles') {
             if (m.jumpPhase > 0) return;
             m.jumpPhase = 0.001;
-            // 竖向跨栏：栏杆迎面冲到玩家脚前（z ∈ [2.6, 5.1]）起跳触发 Perfect！
-            const target = m.hurdles.find(h => !h.cleared && !h.hit && h.z >= 2.6 && h.z <= 5.1);
+            // 竖向跨栏：栏杆冲到玩家底线前方（z ∈ [5.4, 8.3]）起跳触发 Perfect！
+            const target = m.hurdles.find(h => !h.cleared && !h.hit && h.z >= 5.4 && h.z <= 8.3);
             if (target) {
                 target.cleared = true;
                 m.combo++;
@@ -13355,7 +13416,6 @@ export class Main extends Component {
             if (m.rivalSurgeActive) {
                 this.setSportFeedback('🛡 稳住阵脚！顶住对手猛拉！', '#3B8CE2');
             } else {
-                // 竖向拔河：玩家在下方 (+Z)，点击往 +Z 拉（tugPos 增大代表玩家占优！）
                 const pull = 0.14 + m.powerRatio * 0.16;
                 m.tugPos = Math.min(2.6, m.tugPos + pull);
                 m.score += Math.round(pull * 100);
@@ -13396,14 +13456,14 @@ export class Main extends Component {
         if (!m || m.finished || m.sportId !== 'frisbee') return;
         m.playerLane = lane;
         m.jumpPhase = 0.001;
-        const hit = m.frisbees.find(f => !f.caught && f.lane === lane && f.y <= 2.4 && f.y >= 0.2);
+        const hit = m.frisbees.find(f => !f.caught && f.lane === lane && f.y <= 2.6 && f.y >= 0.2);
         if (hit) {
             hit.caught = true;
             if (isValid(hit.node, true)) hit.node.destroy();
             m.combo = Math.min(5, m.combo + 1);
             const pts = Math.round((42 + m.powerRatio * 24) * (1 + (m.combo - 1) * 0.25));
             m.score += pts;
-            this.spawnSportSplash3D((lane - 1) * 2.6, 0.9, 4.8, '#FFE25C', 6);
+            this.spawnSportSplash3D((lane - 1) * 2.9, 0.9, 8.0, '#FFE25C', 6);
             this.setSportFeedback(`🥏 空中飞扑接盘！+${pts} (×${m.combo})`, '#2FA44F');
             SoundManager.playSfx('happy');
         } else {
@@ -13441,8 +13501,8 @@ export class Main extends Component {
             m.playerDist = Math.min(100, m.playerDist + pRun * dt);
             m.rivalDists[0] = Math.min(100, m.rivalDists[0] + baseRivalPace * dt);
             m.rivalDists[1] = Math.min(100, m.rivalDists[1] + baseRivalPace * 0.94 * dt);
-            // 竖向推进：z = +6.4 → -1.6（从屏幕底部奔向顶部终点！）
-            const pz = 6.4 - (m.playerDist / 100) * 8.0;
+            // 从底部起跑底线 z=+7.8 一路狂奔到顶部黑白终点线 z=-1.0！
+            const pz = 7.8 - (m.playerDist / 100) * 8.8;
             if (m.player3D) {
                 m.player3D.node.setPosition(0, 0, pz);
                 this.animateSport3DActor(m.player3D, dt, pRun * 1.4);
@@ -13452,14 +13512,15 @@ export class Main extends Component {
                 if (m.boostTimer > 0) m.boostRing3D.setPosition(0, 0.08, pz);
             }
             m.rivals3D.forEach((rv, i) => {
-                rv.node.setPosition(i === 0 ? -2.25 : 2.25, 0, 6.4 - (m.rivalDists[i] / 100) * 8.0);
+                const rz = 7.8 - (m.rivalDists[i] / 100) * 8.8;
+                rv.node.setPosition(this.sportPerspectiveLaneX(i === 0 ? -1 : 1, rz, false), 0, rz);
                 this.animateSport3DActor(rv, dt, baseRivalPace * 0.8);
             });
             if (m.gaugeFill) {
                 m.gaugeFill.clear();
                 m.gaugeFill.fillColor = this.color(m.boostTimer > 0 ? '#FF5A2C' : '#FFD44D');
                 const pct = m.boostTimer > 0 ? (m.boostTimer / 2.6) : (m.boostCharge / 100);
-                m.gaugeFill.roundRect(-368, -20, Math.max(12, 736 * pct), 40, 14);
+                m.gaugeFill.roundRect(-360, -18, Math.max(12, 720 * pct), 36, 12);
                 m.gaugeFill.fill();
             }
             const bestRival = Math.max(m.rivalDists[0], m.rivalDists[1]);
@@ -13477,40 +13538,41 @@ export class Main extends Component {
                 m.jumpPhase += dt * 1.9;
                 if (m.jumpPhase >= 1) m.jumpPhase = 0;
             }
-            const jumpY = m.jumpPhase > 0 ? Math.sin(m.jumpPhase * Math.PI) * 2.2 : 0;
+            const jumpY = m.jumpPhase > 0 ? Math.sin(m.jumpPhase * Math.PI) * 2.3 : 0;
             if (m.player3D) {
-                m.player3D.node.setPosition(0, 0, 4.8);
+                m.player3D.node.setPosition(0, 0, 7.8);
                 this.animateSport3DActor(m.player3D, dt, runSpeed, jumpY);
             }
             m.rivals3D.forEach((rv, i) => {
-                rv.node.setPosition(i === 0 ? -2.25 : 2.25, 0, 6.4 - (m.rivalDists[i] / 100) * 8.0);
+                const rz = 7.8 - (m.rivalDists[i] / 100) * 8.8;
+                rv.node.setPosition(this.sportPerspectiveLaneX(i === 0 ? -1 : 1, rz, false), 0, rz);
                 const rJump = Math.sin((elapsed * 2.2 + i) % Math.PI) > 0.85 ? 1.2 : 0;
                 this.animateSport3DActor(rv, dt, baseRivalPace * 0.75, rJump);
             });
-            // 竖向 3D 木质跨栏：从前方远端（z=-2.2）迎面冲向玩家（z=+7.5）！
+            // 竖向 3D 木质跨栏从远端终点线（z=-1.0）一路冲向底线玩家（z=+8.0）！
             if (elapsed >= m.hurdleSpawnAt && m.timeLeft > 1.5) {
                 m.hurdleSpawnAt = elapsed + 1.85 + Math.random() * 0.55;
                 const hn = new Node('3D竖向跨栏'); hn.layer = Layers.Enum.DEFAULT;
                 this.sportWorldRoot.addChild(hn);
-                hn.setPosition(0, 0, -2.2);
+                hn.setPosition(0, 0, -1.0);
                 this.shape(hn, 'box', '#9B6032', [-0.95, 0.55, 0], [0.16, 1.1, 0.16]);
                 this.shape(hn, 'box', '#9B6032', [0.95, 0.55, 0], [0.16, 1.1, 0.16]);
                 this.shape(hn, 'box', '#EE7B34', [0, 0.95, 0], [2.0, 0.34, 0.22]);
                 this.shape(hn, 'box', '#FFFDF5', [-0.5, 0.95, 0], [0.32, 0.34, 0.24]);
                 this.shape(hn, 'box', '#FFFDF5', [0.5, 0.95, 0], [0.32, 0.34, 0.24]);
-                m.hurdles.push({ z: -2.2, node: hn, cleared: false, hit: false });
+                m.hurdles.push({ z: -1.0, node: hn, cleared: false, hit: false });
             }
             m.hurdles = m.hurdles.filter(h => {
                 if (!isValid(h.node, true)) return false;
-                h.z += 4.8 * dt;
+                h.z += 5.4 * dt;
                 h.node.setPosition(0, 0, h.z);
-                if (!h.cleared && !h.hit && h.z > 4.5 && h.z < 5.1 && jumpY < 0.9) {
+                if (!h.cleared && !h.hit && h.z > 7.7 && h.z < 8.3 && jumpY < 0.9) {
                     h.hit = true; m.combo = 0; m.tripTimer = 0.85;
-                    this.spawnSportSplash3D(0, 0.5, 4.8, '#E87C38', 5);
+                    this.spawnSportSplash3D(0, 0.5, 8.0, '#E87C38', 5);
                     this.setSportFeedback('💥 撞到栏杆减速！', '#D94B38');
                     SoundManager.playSfx('sick');
                 }
-                if (h.z > 7.8) { h.node.destroy(); return false; }
+                if (h.z > 10.6) { h.node.destroy(); return false; }
                 return true;
             });
             const bestRival = Math.max(m.rivalDists[0], m.rivalDists[1]);
@@ -13529,24 +13591,24 @@ export class Main extends Component {
                 const lane = Math.floor(Math.random() * 3);
                 const fn = new Node('3D飞盘'); fn.layer = Layers.Enum.DEFAULT;
                 this.sportWorldRoot.addChild(fn);
-                fn.setPosition((lane - 1) * 2.6, 6.2, -1.6);
+                fn.setPosition((lane - 1) * 2.9, 5.8, -1.2);
                 this.shape(fn, 'cylinder', '#FF6E54', [0, 0, 0], [1.25, 0.16, 1.25]);
                 this.shape(fn, 'cylinder', '#FFE366', [0, 0.08, 0], [0.72, 0.12, 0.72]);
-                m.frisbees.push({ lane, y: 6.2, z: -1.6, speed: 3.6 + m.cupTier * 0.2, node: fn, caught: false });
+                m.frisbees.push({ lane, y: 5.8, z: -1.2, speed: 3.4 + m.cupTier * 0.18, node: fn, caught: false });
             }
             m.frisbees = m.frisbees.filter(f => {
                 if (f.caught || !isValid(f.node, true)) return false;
                 f.y -= f.speed * dt;
-                f.z += f.speed * 1.05 * dt;
-                f.node.setPosition((f.lane - 1) * 2.6, Math.max(0.1, f.y), f.z);
+                f.z += f.speed * 1.6 * dt;
+                f.node.setPosition((f.lane - 1) * 2.9, Math.max(0.1, f.y), Math.min(8.5, f.z));
                 f.node.setRotationFromEuler(14, (elapsed * 420) % 360, 0);
                 if (f.y < 0.15) { f.node.destroy(); m.combo = 0; return false; }
                 return true;
             });
             if (m.player3D) {
-                const targetX = (m.playerLane - 1) * 2.6;
+                const targetX = (m.playerLane - 1) * 2.9;
                 const cur = m.player3D.node.position;
-                m.player3D.node.setPosition(cur.x + (targetX - cur.x) * Math.min(1, dt * 15), 0, 5.0);
+                m.player3D.node.setPosition(cur.x + (targetX - cur.x) * Math.min(1, dt * 15), 0, 8.2);
                 this.animateSport3DActor(m.player3D, dt, 3.2, jumpY);
             }
             m.rivals3D.forEach((rv, i) => this.animateSport3DActor(rv, dt, 1.2, Math.abs(Math.sin(elapsed * 4 + i)) * 0.35));
@@ -13563,19 +13625,22 @@ export class Main extends Component {
             m.playerDist = Math.min(100, m.playerDist + swimBase * dt);
             m.rivalDists[0] = Math.min(100, m.rivalDists[0] + baseRivalPace * 0.95 * dt);
             m.rivalDists[1] = Math.min(100, m.rivalDists[1] + baseRivalPace * 0.88 * dt);
+            // 从泳池底线 z=+7.8 游向泳池北岸 z=-0.2，左右 AI 精准居中在两侧泳道水中，绝不压浮标绳！
+            const pz = 7.8 - (m.playerDist / 100) * 8.0;
             if (m.player3D) {
-                m.player3D.node.setPosition(0, -0.25, 6.4 - (m.playerDist / 100) * 8.0);
+                m.player3D.node.setPosition(0, -0.25, pz);
                 this.animateSport3DActor(m.player3D, dt, 3.8, Math.sin(elapsed * 6) * 0.14);
             }
             m.rivals3D.forEach((rv, i) => {
-                rv.node.setPosition(i === 0 ? -2.25 : 2.25, -0.25, 6.4 - (m.rivalDists[i] / 100) * 8.0);
+                const rz = 7.8 - (m.rivalDists[i] / 100) * 8.0;
+                rv.node.setPosition(this.sportPerspectiveLaneX(i === 0 ? -1 : 1, rz, true), -0.25, rz);
                 this.animateSport3DActor(rv, dt, 3.2, Math.sin(elapsed * 5.5 + i) * 0.12);
             });
             if (m.gaugeFill) {
                 m.gaugeFill.clear();
                 const inGreen = m.swimCharge >= 60 && m.swimCharge <= 88;
                 m.gaugeFill.fillColor = this.color(inGreen ? '#4BE36E' : m.swimCharge > 88 ? '#FF5544' : '#65D4FF');
-                m.gaugeFill.roundRect(-368, -20, Math.max(10, 736 * (m.swimCharge / 100)), 40, 14);
+                m.gaugeFill.roundRect(-360, -18, Math.max(10, 720 * (m.swimCharge / 100)), 36, 12);
                 m.gaugeFill.fill();
             }
             const bestRival = Math.max(m.rivalDists[0], m.rivalDists[1]);
@@ -13593,17 +13658,16 @@ export class Main extends Component {
                     m.warnLbl.color = this.color(m.rivalSurgeActive ? '#D93B3B' : '#2D8A48');
                 }
             }
-            // 对手在上方 (-Z)，对手拉动使 tugPos 减小；玩家点击使 tugPos 增大 (+Z)
             const rivalPull = m.rivalSurgeActive ? (m.holding ? 0.15 : 1.45) : (0.50 + m.cupTier * 0.06);
             m.tugPos = Math.min(2.6, Math.max(-2.6, m.tugPos - rivalPull * dt));
             if (m.rope3D) m.rope3D.setPosition(0, 0, m.tugPos * 0.5);
             if (m.ribbon3D) m.ribbon3D.setPosition(0, 0, m.tugPos);
             if (m.player3D) {
-                m.player3D.node.setPosition(0, 0, 5.2 + m.tugPos * 0.35);
+                m.player3D.node.setPosition(0, 0, 7.0 + m.tugPos * 0.35);
                 this.animateSport3DActor(m.player3D, dt, m.holding ? 1.2 : 4.2, 0, m.holding ? -18 : -10);
             }
             if (m.rivals3D[0]) {
-                m.rivals3D[0].node.setPosition(0, 0, 0.4 + m.tugPos * 0.35);
+                m.rivals3D[0].node.setPosition(0, 0, 2.2 + m.tugPos * 0.35);
                 this.animateSport3DActor(m.rivals3D[0], dt, m.rivalSurgeActive ? 5.5 : 2.2, 0, m.rivalSurgeActive ? -20 : -8);
             }
             if (m.scoreLbl) m.scoreLbl.string = m.tugPos >= 0 ? `我方占优 ${Math.round(m.tugPos / 0.026)}%` : `对手领先 ${Math.round(-m.tugPos / 0.026)}%`;
